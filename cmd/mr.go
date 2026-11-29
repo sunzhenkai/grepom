@@ -83,7 +83,7 @@ func init() {
 
 func runMR(cmd *cobra.Command, args []string) error {
 	// Step 1: Check current directory is a git repo
-	if !gitpkg.IsCloned(".") {
+	if _, err := gitpkg.RepoRoot("."); err != nil {
 		return fmt.Errorf("current directory is not a git repository")
 	}
 

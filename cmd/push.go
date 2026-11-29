@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 	gitpkg "github.com/wii/grepom/git"
@@ -43,22 +44,23 @@ func init() {
 }
 
 func runPush(cmd *cobra.Command, args []string) error {
-	// 检测当前目录是否为 git 仓库
-	if !gitpkg.IsCloned(".") {
+	// 检测当前目录是否位于 git 仓库内（支持普通仓库、worktree 及子目录）
+	repoRoot, err := gitpkg.RepoRoot(".")
+	if err != nil {
 		return fmt.Errorf("current directory is not a git repository")
 	}
 
 	// 收集透传给 git push 的参数（跳过 cobra 已解析的标志）
 	gitArgs := extractGitPushArgs(cmd, args)
 
-	// 创建 scanner 并扫描当前目录
+	// 创建 scanner 并扫描仓库根目录
 	s := scanner.NewScanner(scanner.Options{
 		GitleaksConfigPath: pushGitleaksCfg,
 		Strict:             pushStrict,
 	})
 
 	ctx := context.Background()
-	res, err := s.ScanDirResult(ctx, ".")
+	res, err := s.ScanDirResult(ctx, resolvePushScanDir(repoRoot))
 	if err != nil {
 		return fmt.Errorf("scan failed: %w", err)
 	}
@@ -69,10 +71,8 @@ func runPush(cmd *cobra.Command, args []string) error {
 
 	// 有发现项时处理
 	if len(findings) > 0 {
-		// 设置 repo 名称为当前目录
-		dir, _ := os.Getwd()
 		for i := range findings {
-			findings[i].Repo = dir
+			findings[i].Repo = repoRoot
 		}
 
 		// 输出扫描结果
@@ -87,7 +87,27 @@ func runPush(cmd *cobra.Command, args []string) error {
 	}
 
 	// 执行 git push
-	return gitpkg.Push(".", gitArgs...)
+	return gitpkg.Push(repoRoot, gitArgs...)
+}
+
+// resolvePushScanDir 返回从当前工作目录到 repoRoot 的相对路径（根目录时为 "."），
+// 避免在 scanner 尚未归一化路径时传入绝对路径触发 .gitignore 名称误匹配。
+func resolvePushScanDir(repoRoot string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return repoRoot
+	}
+	if realWD, err := filepath.EvalSymlinks(wd); err == nil {
+		wd = realWD
+	}
+	if realRoot, err := filepath.EvalSymlinks(repoRoot); err == nil {
+		repoRoot = realRoot
+	}
+	rel, err := filepath.Rel(wd, repoRoot)
+	if err != nil || rel == "" {
+		return repoRoot
+	}
+	return rel
 }
 
 // extractGitPushArgs 从命令参数中提取需要透传给 git push 的参数。
