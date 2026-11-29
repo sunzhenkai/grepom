@@ -58,7 +58,7 @@ const maxConflictRetries = 10000
 // runTag is the main entry point for the tag command.
 func runTag(cmd *cobra.Command, args []string) error {
 	// Pre-check: current directory must be a git repo
-	if !gitpkg.IsCloned(".") {
+	if _, err := gitpkg.RepoRoot("."); err != nil {
 		return fmt.Errorf("current directory is not a git repository")
 	}
 

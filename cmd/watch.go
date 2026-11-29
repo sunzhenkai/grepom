@@ -89,7 +89,7 @@ func runWatch(cmd *cobra.Command, args []string) error {
 func resolveCurrentRepoPipeline() (WatchTarget, error) {
 	// --- 前置检查 ---
 
-	if !gitpkg.IsCloned(".") {
+	if _, err := gitpkg.RepoRoot("."); err != nil {
 		return WatchTarget{}, fmt.Errorf(notGitRepoError)
 	}
 

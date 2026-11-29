@@ -32,6 +32,162 @@ func TestIsCloned_Nonexistent(t *testing.T) {
 	}
 }
 
+func runGitForTest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmdArgs := append([]string{"-C", dir}, args...)
+	cmd := exec.Command("git", cmdArgs...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func initRepoWithWorktree(t *testing.T) (mainDir, wtDir string) {
+	t.Helper()
+	base := t.TempDir()
+	mainDir = filepath.Join(base, "main")
+	wtDir = filepath.Join(base, "wt")
+
+	if err := os.MkdirAll(mainDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	runGitForTest(t, mainDir, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(mainDir, "README.md"), []byte("hello\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForTest(t, mainDir, "add", "README.md")
+	runGitForTest(t, mainDir, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "init")
+	runGitForTest(t, mainDir, "worktree", "add", wtDir, "-b", "wt-branch")
+	return mainDir, wtDir
+}
+
+func TestIsCloned_Worktree(t *testing.T) {
+	_, wtDir := initRepoWithWorktree(t)
+
+	if !IsCloned(wtDir) {
+		t.Errorf("expected IsCloned(%q) to return true for git worktree", wtDir)
+	}
+}
+
+func TestIsCloned_RelativeGitDirFile(t *testing.T) {
+	base := t.TempDir()
+	realGitDir := filepath.Join(base, "real-git-dir")
+	if err := os.MkdirAll(realGitDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	subRepo := filepath.Join(base, "sub")
+	if err := os.MkdirAll(subRepo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subRepo, ".git"), []byte("gitdir: ../real-git-dir\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if !IsCloned(subRepo) {
+		t.Error("expected IsCloned to return true for valid relative gitdir file")
+	}
+}
+
+func TestIsCloned_InvalidGitFile(t *testing.T) {
+	targetFile := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(targetFile, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{"empty", ""},
+		{"not gitdir prefix", "hello\n"},
+		{"empty gitdir target", "gitdir:   \n"},
+		{"nonexistent target", "gitdir: /nonexistent/path/to/gitdir\n"},
+		{"target is file not dir", "gitdir: " + targetFile + "\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".git"), []byte(tc.content), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if IsCloned(dir) {
+				t.Errorf("expected IsCloned to return false for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestIsCloned_DoesNotWalkParent(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(parent, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(parent, "uncloned-subdir")
+	if err := os.MkdirAll(sub, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if IsCloned(sub) {
+		t.Error("expected IsCloned to return false for subdirectory without its own .git")
+	}
+}
+
+func evalSymlinksOrSame(t *testing.T, p string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return p
+	}
+	return resolved
+}
+
+func TestRepoRoot_MainRepoAndSubdir(t *testing.T) {
+	mainDir, _ := initRepoWithWorktree(t)
+	subDir := filepath.Join(mainDir, "a", "b")
+	if err := os.MkdirAll(subDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	want := evalSymlinksOrSame(t, mainDir)
+	for _, p := range []string{mainDir, subDir} {
+		got, err := RepoRoot(p)
+		if err != nil {
+			t.Fatalf("RepoRoot(%q) failed: %v", p, err)
+		}
+		if evalSymlinksOrSame(t, got) != want {
+			t.Errorf("RepoRoot(%q) = %q, want %q", p, got, want)
+		}
+	}
+}
+
+func TestRepoRoot_WorktreeAndSubdir(t *testing.T) {
+	_, wtDir := initRepoWithWorktree(t)
+	subDir := filepath.Join(wtDir, "nested", "dir")
+	if err := os.MkdirAll(subDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	want := evalSymlinksOrSame(t, wtDir)
+	for _, p := range []string{wtDir, subDir} {
+		got, err := RepoRoot(p)
+		if err != nil {
+			t.Fatalf("RepoRoot(%q) failed: %v", p, err)
+		}
+		if evalSymlinksOrSame(t, got) != want {
+			t.Errorf("RepoRoot(%q) = %q, want %q", p, got, want)
+		}
+	}
+}
+
+func TestRepoRoot_NotARepo(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := RepoRoot(dir); err == nil {
+		t.Errorf("expected RepoRoot(%q) to return an error", dir)
+	}
+}
+
 func TestParseStatus_CleanOnMain(t *testing.T) {
 	output := `# branch.head main
 # branch.upstream origin/main

@@ -19,11 +19,62 @@ type Status struct {
 	NotARepo bool
 }
 
-// IsCloned checks if a directory exists and contains a .git subdirectory.
+// IsCloned checks if path is a git working tree root containing a .git directory
+// or a valid .git gitdir pointer file (linked worktree / submodule).
+// It intentionally does not walk parent directories so uncloned subdirectories
+// inside a parent git repository are not misidentified as cloned.
 func IsCloned(path string) bool {
-	gitDir := filepath.Join(path, ".git")
-	info, err := os.Stat(gitDir)
-	return err == nil && info.IsDir()
+	gitPath := filepath.Join(path, ".git")
+	info, err := os.Stat(gitPath)
+	if err != nil {
+		return false
+	}
+	if info.IsDir() {
+		return true
+	}
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	return isValidGitDirFile(path, gitPath, info.Size())
+}
+
+func isValidGitDirFile(repoDir, gitPath string, size int64) bool {
+	if size <= 0 || size > 4096 {
+		return false
+	}
+	data, err := os.ReadFile(gitPath)
+	if err != nil {
+		return false
+	}
+	firstLine, _, _ := strings.Cut(string(data), "\n")
+	line := strings.TrimSpace(firstLine)
+	if !strings.HasPrefix(line, "gitdir:") {
+		return false
+	}
+	target := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+	if target == "" {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(repoDir, target)
+	}
+	targetInfo, err := os.Stat(target)
+	return err == nil && targetInfo.IsDir()
+}
+
+// RepoRoot returns the top-level directory of the git working tree containing path.
+// It supports regular repositories, linked worktrees, submodules, and subdirectories.
+func RepoRoot(path string) (string, error) {
+	cmd := exec.Command("git", "-C", path, "rev-parse", "--show-toplevel")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("not a git repository: %w", err)
+	}
+	root := strings.TrimSpace(string(out))
+	if root == "" {
+		return "", fmt.Errorf("not a git repository")
+	}
+	return root, nil
 }
 
 // CloneOptions holds authentication options for cloning.
