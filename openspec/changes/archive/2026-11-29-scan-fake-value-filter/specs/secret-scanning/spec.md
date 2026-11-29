@@ -1,0 +1,135 @@
+## ADDED Requirements
+
+### Requirement: 自动排除明显假值
+
+系统 SHALL 自动把「明显不可能是真实凭据」的发现项移出扫描结果，该行为默认开启。判定 SHALL 只依据发现项的值本身：值是字面占位符（如含 `YOUR_`、`{{…}}`、`<…>`）时 SHALL 在任何文件位置忽略；值自身带假值证据（密钥前缀 + 顺序主体、密钥前缀 + 纯词表主体、测试 / 假值标记 + key 形状 + 纯词表主体、整个值是标识符、多段顺序组合）时 SHALL 忽略。`private-key` 规则、长度超过 120 的值、口令形状的值（含 password / passwd / pwd，或 test + 数字且不含 key 名词）、以及任何含随机块的值 SHALL NOT 被自动排除。
+
+#### Scenario: 占位符被忽略
+- **WHEN** 扫描发现 `sk-YOUR_TOKEN`
+- **THEN** 该发现项不出现在报告里，并计入忽略项（原因 placeholder）
+
+#### Scenario: 密钥前缀 + 顺序主体被忽略
+- **WHEN** 扫描发现 `AKIAABCDEFGHIJKLMNOP` 或 `sk-1234567890abcdefghij`
+- **THEN** 该发现项不出现在报告里，并计入忽略项（原因 sequential-key）
+
+#### Scenario: 测试标记 + key 形状被忽略
+- **WHEN** 扫描发现 `sk-test-key-12345678` 或 `test-api-key-0123456789abcdef`
+- **THEN** 该发现项不出现在报告里，并计入忽略项（原因 test-marker-key）
+
+#### Scenario: 多段顺序组合被忽略
+- **WHEN** 扫描发现 `abcd1234efgh5678`
+- **THEN** 该发现项不出现在报告里，并计入忽略项（原因 sequence-blocks）
+
+#### Scenario: 真格式 key 在测试文件里照常报告
+- **WHEN** 测试文件 `src/auth.test.ts` 中出现一个随机主体的真实格式 GitHub PAT
+- **THEN** 系统照常报告该发现项
+
+#### Scenario: 带测试字样但带随机尾巴的值照常报告
+- **WHEN** 扫描发现 `sk-test-Xq7Tz2Wm9Rv`（test 字样后的主体是随机串）
+- **THEN** 系统照常报告该发现项
+
+#### Scenario: 口令形状的值不被自动排除
+- **WHEN** 扫描发现 `secret_12345678` 或 `test-password-2024`，即使位于测试文件
+- **THEN** 系统照常报告该发现项
+
+#### Scenario: 私钥规则永不自动排除
+- **WHEN** `private-key` 规则命中一个位于 `testdata/` 的私钥
+- **THEN** 系统照常报告该发现项
+
+### Requirement: 文件位置只否决、不授予自动排除
+
+文件位于测试、夹具或文档位置 SHALL NOT 构成自动排除的理由。当带假值证据的值位于「在用配置」位置（`.env` 系列，`.example` / `.sample` / `.template` 等示例文件除外；Dockerfile 与 compose 文件；CI 流水线定义；IaC 与部署目录；运行时配置目录与文件；凭据文件；Makefile / justfile）时，系统 SHALL 否决自动排除并照常报告。字面占位符不受该否决影响。
+
+#### Scenario: 在用配置里的假值保持报告
+- **WHEN** `.env` 中出现 `sk-test-key-12345678`
+- **THEN** 系统照常报告该发现项
+
+#### Scenario: 在用配置里的占位符仍然忽略
+- **WHEN** `.env` 中出现 `sk-YOUR_TOKEN`
+- **THEN** 该发现项不出现在报告里，并计入忽略项
+
+#### Scenario: .env.example 不算在用配置
+- **WHEN** `.env.example` 中出现 `sk-test-key-12345678`
+- **THEN** 该发现项不出现在报告里
+
+#### Scenario: 测试文件位置不构成排除理由
+- **WHEN** 测试文件 `tests/conftest.py` 中出现人起的口令 `postgres_test_pass_2024`
+- **THEN** 系统照常报告该发现项
+
+### Requirement: 自动排除可关闭、可审计
+
+系统 SHALL 提供 `--strict` 标志，关闭自动排除并报告 gitleaks 的全部发现项。系统 SHALL 提供 `--show-ignored` 标志，按仓库逐条列出被排除的发现项及原因，secret 仍按脱敏规则显示。存在被排除项时，表格汇总 SHALL 固定输出忽略计数与原因分布；被排除项数量 SHALL NOT 被静默省略。
+
+#### Scenario: 使用 --strict 关闭过滤
+- **WHEN** 用户执行 `grepom scan --strict`，仓库中存在 `sk-YOUR_TOKEN`
+- **THEN** 系统照常报告该发现项，且不输出忽略计数
+
+#### Scenario: 使用 --show-ignored 列出被排除项
+- **WHEN** 用户执行 `grepom scan --show-ignored`，存在被排除的占位符
+- **THEN** 系统在汇总后按仓库列出该发现项，行首为 `[ignored: placeholder]`，并包含脱敏后的 secret 片段
+
+#### Scenario: 忽略计数始终可见
+- **WHEN** 扫描存在被排除项但未指定 `--show-ignored`
+- **THEN** 汇总输出 `Ignored N obviously-fake value(s): <原因分布>.` 并提示可用 `--show-ignored` 查看
+
+#### Scenario: 只有被排除项时仍输出计数
+- **WHEN** 扫描结果只有被排除项、没有需要报告的发现项
+- **THEN** 系统输出 `No secrets found.` 以及忽略计数行
+
+## MODIFIED Requirements
+
+### Requirement: 扫描结果以终端表格形式展示
+
+系统 SHALL 将扫描结果按仓库名称分组展示。每个仓库作为分组标题，其下的发现项以缩进列表形式展示，每行包含文件路径（过长时自动截断）、行号、规则 ID 和严重程度。表格后 SHALL 输出汇总统计（按严重程度计数）。敏感信息 SHALL 脱敏显示（前 8 个字符 + `...`）。汇总统计 SHALL 只统计需要报告的发现项；存在被自动排除项时 SHALL 另行输出忽略计数与原因分布。
+
+#### Scenario: 发现敏感信息时的输出
+- **WHEN** 扫描发现敏感信息
+- **THEN** 系统按仓库分组输出，每行一个发现项，包含文件路径（过长截断）、行号、规则 ID、严重程度和脱敏后的 secret 片段
+
+#### Scenario: 无发现时的输出
+- **WHEN** 扫描完成且未发现任何敏感信息
+- **THEN** 系统输出 "No secrets found."
+
+#### Scenario: 汇总统计
+- **WHEN** 扫描完成后存在发现项
+- **THEN** 系统在所有分组后输出总计行，格式为 "Found N findings in M repos." 并附按严重程度的统计
+
+#### Scenario: 同时存在报告项与被排除项
+- **WHEN** 扫描得到 1 条需要报告的发现项和 3 条被自动排除的发现项
+- **THEN** 系统输出 "Found 1 findings in 1 repos."，随后输出 "Ignored 3 obviously-fake value(s): 1 dictionary-key, 1 placeholder, 1 test-marker-key."
+
+### Requirement: 支持 JSON 格式输出
+
+系统 SHALL 支持 `--format json` 标志，将扫描结果以 JSON 数组形式输出。每个 JSON 对象 SHALL 包含 repo（仓库名）、file（文件路径）、line（行号）、rule_id（规则 ID）、description（规则描述）、secret（脱敏后的密钥片段）、severity（严重程度）字段。默认 SHALL 只输出需要报告的发现项；同时指定 `--show-ignored` 时 SHALL 把被自动排除的发现项一并输出，并在这些对象上附带 `ignored_reason` 字段（原因标识，如 `placeholder`）。
+
+#### Scenario: JSON 格式输出
+- **WHEN** 用户执行 `grepom scan --format json`
+- **THEN** 系统以 JSON 数组形式输出所有需要报告的发现项
+
+#### Scenario: JSON 输出包含被排除项
+- **WHEN** 用户执行 `grepom scan --format json --show-ignored`，存在被自动排除的发现项
+- **THEN** JSON 数组同时包含报告项与被排除项，被排除项带 `ignored_reason` 字段，报告项不带该字段
+
+### Requirement: 支持自定义 gitleaks 配置
+
+系统 SHALL 支持 `--gitleaks-config` 标志，允许用户指定自定义的 gitleaks.toml 配置文件路径。在配置模式下未指定该标志时，系统 SHALL 自动加载 `.grepom.yml` 所在目录下的 `gitleaks.toml`（不存在时依次尝试 `.gitleaks.toml`），并在 stderr 提示所使用的配置路径；系统 SHALL NOT 加载被扫描仓库内部的配置文件。未找到任何自定义配置时，系统 SHALL 使用 gitleaks 默认规则集。
+
+#### Scenario: 使用自定义配置
+- **WHEN** 用户执行 `grepom scan --gitleaks-config ./my-rules.toml`
+- **THEN** 系统使用指定的配置文件中的规则进行扫描
+
+#### Scenario: 自动加载工作区配置
+- **WHEN** 用户在含 `.grepom.yml` 的目录执行 `grepom scan`，且同目录存在 `gitleaks.toml`
+- **THEN** 系统加载该 `gitleaks.toml`，并在 stderr 输出 "Using gitleaks config: <路径>"
+
+#### Scenario: 工作区配置叠加默认规则
+- **WHEN** 工作区 `gitleaks.toml` 声明 `[extend] useDefault = true` 并定义 allowlist
+- **THEN** 默认规则仍然生效，自定义 allowlist 追加生效
+
+#### Scenario: 不加载被扫描仓库内部的配置
+- **WHEN** 被扫描仓库根目录存在 `gitleaks.toml`，而配置目录没有
+- **THEN** 系统使用 gitleaks 默认规则集，不读取该仓库内的配置
+
+#### Scenario: 使用默认配置
+- **WHEN** 用户执行 `grepom scan`（不带 `--gitleaks-config`，配置目录下也没有 `gitleaks.toml`）
+- **THEN** 系统使用 gitleaks 内置的默认规则集（100+ 规则）

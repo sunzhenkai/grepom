@@ -24,9 +24,10 @@ func setupTestRepo(t *testing.T) string {
 		t.Fatalf("git config name: %v", err)
 	}
 
-	// 创建包含 SSH 私钥的文件（gitleaks private-key 规则能可靠检出）
+	// 创建包含 SSH 私钥的文件（gitleaks private-key 规则能可靠检出）。
+	// 这些夹具会被本仓自己的密钥扫描命中，所以逐行标注 gitleaks:allow。
 	keyFile := filepath.Join(dir, "id_rsa")
-	keyContent := "-----BEGIN RSA PRIVATE KEY-----\n"
+	keyContent := "-----BEGIN RSA PRIVATE KEY-----\n" // gitleaks:allow
 	keyContent += "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7mSrORbsXxHNHYtML\n"
 	keyContent += "qWPQQe0XMs4RkhdVtPYlY8zVSUDAJdyhHL2spKagpKvX7eBZLii3OQNz7PdmPhD\n"
 	keyContent += "-----END RSA PRIVATE KEY-----\n"
@@ -134,7 +135,7 @@ func TestScanDirWithGitignore(t *testing.T) {
 
 	// 创建一个应被发现的文件（SSH 私钥）
 	keyFile := filepath.Join(dir, "id_rsa")
-	keyContent := "-----BEGIN RSA PRIVATE KEY-----\n"
+	keyContent := "-----BEGIN RSA PRIVATE KEY-----\n" // gitleaks:allow
 	keyContent += "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7mSrORbsXxHNHYtML\n"
 	keyContent += "-----END RSA PRIVATE KEY-----\n"
 	if err := os.WriteFile(keyFile, []byte(keyContent), 0644); err != nil {
@@ -147,7 +148,7 @@ func TestScanDirWithGitignore(t *testing.T) {
 		t.Fatalf("mkdir secrets: %v", err)
 	}
 	ignoredFile := filepath.Join(secretsDir, "private.key")
-	ignoredContent := "-----BEGIN RSA PRIVATE KEY-----\n"
+	ignoredContent := "-----BEGIN RSA PRIVATE KEY-----\n" // gitleaks:allow
 	ignoredContent += "MIIEpAIBAAKCAQEA2Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7mSrORbsXxHNHYtML\n"
 	ignoredContent += "-----END RSA PRIVATE KEY-----\n"
 	if err := os.WriteFile(ignoredFile, []byte(ignoredContent), 0644); err != nil {
@@ -192,7 +193,7 @@ func TestScanDirWithGitleaksignore(t *testing.T) {
 
 	// 创建包含 SSH 私钥的文件
 	keyFile := filepath.Join(dir, "id_rsa")
-	keyContent := "-----BEGIN RSA PRIVATE KEY-----\n"
+	keyContent := "-----BEGIN RSA PRIVATE KEY-----\n" // gitleaks:allow
 	keyContent += "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7mSrORbsXxHNHYtML\n"
 	keyContent += "-----END RSA PRIVATE KEY-----\n"
 	if err := os.WriteFile(keyFile, []byte(keyContent), 0644); err != nil {

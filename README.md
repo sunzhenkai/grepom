@@ -235,10 +235,13 @@ grepom scan --history               # 扫描工作区 + git 历史
 grepom scan --format json           # JSON 格式输出
 grepom scan --output results.txt    # 输出到文件
 grepom scan --gitleaks-config rules.toml  # 使用自定义规则
+grepom scan --show-ignored          # 列出被自动排除的明显假值（占位符、测试 key）及原因
+grepom scan --strict                # 关闭假值过滤，报告全部发现
 
 # 推送保护
 grepom push                         # 扫描后推送（无敏感信息时）
 grepom push -f                      # 发现敏感信息仍强制推送
+grepom push --strict                # 明显假值也拦截
 grepom push -- origin main          # 透传参数给 git push
 
 # MR/PR 创建（支持 GitLab / GitHub / Codeup；Codeup 需在 resource 中配置 organization_id）

@@ -25,6 +25,8 @@ type Options struct {
 	GitleaksConfigPath string
 	// MaxTargetMegaBytes 跳过超过此大小（MB）的文件。0 表示不限制。
 	MaxTargetMegaBytes int
+	// Strict 为 true 时关闭「明显假值」自动过滤，报告 gitleaks 的全部发现项。
+	Strict bool
 }
 
 // Scanner 封装 gitleaks 检测引擎，提供对仓库进行敏感信息扫描的能力。
@@ -35,6 +37,21 @@ type Scanner struct {
 // NewScanner 创建一个新的 Scanner 实例。
 func NewScanner(opts Options) *Scanner {
 	return &Scanner{opts: opts}
+}
+
+// Result 是一次扫描的完整结果。
+type Result struct {
+	// Findings 是需要报告的发现项。
+	Findings []Finding
+	// Ignored 是被判定为明显假值而移出报告的发现项，仅供审计；Options.Strict 下恒为空。
+	Ignored []Ignored
+}
+
+// Ignored 是一条被自动过滤移出报告的发现项。
+type Ignored struct {
+	Finding
+	// Reason 说明该值为何被判定为假值。
+	Reason IgnoreReason `json:"ignored_reason"`
 }
 
 // loadConfig 加载 gitleaks 配置。
@@ -109,8 +126,18 @@ func (s *Scanner) newDetectorForRepo(ctx context.Context, repoPath string) (*det
 	return det, nil
 }
 
-// ScanDir 扫描指定路径的工作区文件，返回发现的所有敏感信息。
+// ScanDir 扫描指定路径的工作区文件，返回需要报告的敏感信息发现项。
+// 明显假值（占位符、带假值证据的测试值）默认被过滤；需要审计过滤明细时用 ScanDirResult。
 func (s *Scanner) ScanDir(ctx context.Context, repoPath string) ([]Finding, error) {
+	res, err := s.ScanDirResult(ctx, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	return res.Findings, nil
+}
+
+// ScanDirResult 扫描指定路径的工作区文件，返回报告项与被自动过滤的发现项。
+func (s *Scanner) ScanDirResult(ctx context.Context, repoPath string) (*Result, error) {
 	det, err := s.newDetectorForRepo(ctx, repoPath)
 	if err != nil {
 		return nil, err
@@ -129,11 +156,21 @@ func (s *Scanner) ScanDir(ctx context.Context, repoPath string) ([]Finding, erro
 		return nil, fmt.Errorf("failed to scan workspace: %w", err)
 	}
 
-	return convertFindings(findings, ""), nil
+	return convertFindings(findings, "", s.opts.Strict), nil
 }
 
-// ScanGitHistory 扫描指定仓库的 git 历史（所有分支的所有提交），返回发现的所有敏感信息。
+// ScanGitHistory 扫描指定仓库的 git 历史（所有分支的所有提交），返回需要报告的敏感信息发现项。
+// 明显假值默认被过滤；需要审计过滤明细时用 ScanGitHistoryResult。
 func (s *Scanner) ScanGitHistory(ctx context.Context, repoPath string) ([]Finding, error) {
+	res, err := s.ScanGitHistoryResult(ctx, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	return res.Findings, nil
+}
+
+// ScanGitHistoryResult 扫描指定仓库的 git 历史，返回报告项与被自动过滤的发现项。
+func (s *Scanner) ScanGitHistoryResult(ctx context.Context, repoPath string) (*Result, error) {
 	det, err := s.newDetectorForRepo(ctx, repoPath)
 	if err != nil {
 		return nil, err
@@ -156,14 +193,15 @@ func (s *Scanner) ScanGitHistory(ctx context.Context, repoPath string) ([]Findin
 		return nil, fmt.Errorf("failed to scan git history: %w", err)
 	}
 
-	return convertFindings(findings, ""), nil
+	return convertFindings(findings, "", s.opts.Strict), nil
 }
 
-// convertFindings 将 gitleaks 的 report.Finding 列表转换为 grepom 的 scanner.Finding 列表。
-func convertFindings(findings []report.Finding, repoName string) []Finding {
-	result := make([]Finding, 0, len(findings))
+// convertFindings 将 gitleaks 的 report.Finding 列表转换为 grepom 的 scanner.Finding 列表，
+// 并按「明显假值」规则分流为报告项与忽略项。
+func convertFindings(findings []report.Finding, repoName string, strict bool) *Result {
+	res := &Result{Findings: make([]Finding, 0, len(findings))}
 	for _, f := range findings {
-		result = append(result, Finding{
+		finding := Finding{
 			Repo:        repoName,
 			File:        f.File,
 			Line:        f.StartLine,
@@ -173,9 +211,16 @@ func convertFindings(findings []report.Finding, repoName string) []Finding {
 			Severity:    severityFromTags(f.Tags),
 			Commit:      f.Commit,
 			Fingerprint: f.Fingerprint,
-		})
+		}
+		if !strict {
+			if reason, fake := Classify(f.Secret, f.File, f.RuleID); fake {
+				res.Ignored = append(res.Ignored, Ignored{Finding: finding, Reason: reason})
+				continue
+			}
+		}
+		res.Findings = append(res.Findings, finding)
 	}
-	return result
+	return res
 }
 
 // severityFromTags 根据规则的 tags 推断严重程度。
