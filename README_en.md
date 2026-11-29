@@ -237,10 +237,13 @@ grepom scan --history               # Scan workspace + git history
 grepom scan --format json           # Output in JSON format
 grepom scan --output results.txt    # Write results to file
 grepom scan --gitleaks-config rules.toml  # Use custom rules
+grepom scan --show-ignored          # List obviously-fake values (placeholders, test keys) auto-ignored, with reasons
+grepom scan --strict                # Disable the fake-value filter and report every finding
 
 # Push Guard
 grepom push                         # Scan and push (if no secrets found)
-grepom push -f                      # Force push even if secrets found
+grepom push -f                      # Force push even when secrets are found
+grepom push --strict                # Reject on any finding, including obviously-fake values
 grepom push -- origin main          # Pass arguments through to git push
 
 # MR/PR Creation (GitLab / GitHub / Codeup; Codeup requires organization_id in the resource)

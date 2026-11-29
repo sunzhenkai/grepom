@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -24,6 +25,8 @@ var (
 	scanGitleaksCfg string
 	scanOutput      string
 	scanPath        string
+	scanShowIgnored bool
+	scanStrict      bool
 )
 
 var scanCmd = &cobra.Command{
@@ -33,6 +36,13 @@ var scanCmd = &cobra.Command{
 
 By default, scans workspace files. Use --history to scan git history (including deleted commits).
 Supports --group and --resource flags to filter scan scope.
+
+Obviously-fake values (placeholders such as sk-YOUR_TOKEN, dictionary or sequential test keys) are filtered out by
+default and the summary reports how many were ignored. The decision is based on the value alone; file location only
+vetoes it. Use --show-ignored to list every ignored finding with its reason, or --strict to disable the filter.
+
+When a .grepom.yml config is used, a gitleaks.toml placed next to it is loaded automatically unless --gitleaks-config
+is given. Config files inside the scanned repositories are never loaded.
 
 Use -p/--path to scan an arbitrary directory without needing a config file.
 When no config file exists in the current directory, scans the current directory.`,
@@ -44,7 +54,9 @@ When no config file exists in the current directory, scans the current directory
   grepom scan --history                 # Scan workspace + git history
   grepom scan --format json             # Output in JSON format
   grepom scan --output results.txt      # Output results to file
-  grepom scan --gitleaks-config rules.toml  # Use custom rules`,
+  grepom scan --gitleaks-config rules.toml  # Use custom rules
+  grepom scan --show-ignored            # List findings auto-ignored as obviously fake
+  grepom scan --strict                  # Report every finding, disable the obviously-fake filter`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runScan,
 }
@@ -58,6 +70,8 @@ func init() {
 	scanCmd.Flags().StringVar(&scanGitleaksCfg, "gitleaks-config", "", "path to custom gitleaks.toml config file")
 	scanCmd.Flags().StringVarP(&scanOutput, "output", "o", "", "write scan results to file")
 	scanCmd.Flags().StringVarP(&scanPath, "path", "p", "", "scan a specific directory (ignores config file)")
+	scanCmd.Flags().BoolVar(&scanShowIgnored, "show-ignored", false, "list findings auto-ignored as obviously fake, with the reason")
+	scanCmd.Flags().BoolVar(&scanStrict, "strict", false, "report every finding and disable the obviously-fake filter")
 	rootCmd.AddCommand(scanCmd)
 }
 
@@ -76,6 +90,40 @@ func runScan(cmd *cobra.Command, args []string) error {
 	return runScanCurrentDir()
 }
 
+// newScanScanner 创建 scan 使用的 Scanner。
+func newScanScanner(gitleaksConfigPath string) *scanner.Scanner {
+	return scanner.NewScanner(scanner.Options{
+		GitleaksConfigPath: gitleaksConfigPath,
+		Strict:             scanStrict,
+	})
+}
+
+// scanTarget 执行一次扫描：history 为 true 时扫描 git 历史，否则扫描工作区文件。
+func scanTarget(s *scanner.Scanner, history bool, path string) (*scanner.Result, error) {
+	ctx := context.Background()
+	if history {
+		return s.ScanGitHistoryResult(ctx, path)
+	}
+	return s.ScanDirResult(ctx, path)
+}
+
+// resolveGitleaksConfig 返回实际使用的 gitleaks 配置路径，空串表示使用 gitleaks 默认规则集。
+// 未显式指定时回退到 .grepom.yml 所在目录下的 gitleaks.toml（其次 .gitleaks.toml）。
+// 只信任配置目录，不从被扫描的仓库内部加载配置。
+func resolveGitleaksConfig(explicit, configDir string) string {
+	if explicit != "" {
+		return explicit
+	}
+	for _, name := range []string{"gitleaks.toml", ".gitleaks.toml"} {
+		p := filepath.Join(configDir, name)
+		if _, err := os.Stat(p); err == nil {
+			fmt.Fprintf(os.Stderr, "  Using gitleaks config: %s\n", p)
+			return p
+		}
+	}
+	return ""
+}
+
 // runScanPath 扫描指定路径，完全忽略配置文件。
 func runScanPath(path string) error {
 	// 验证路径存在
@@ -90,27 +138,19 @@ func runScanPath(path string) error {
 	absPath, _ := filepath.Abs(path)
 	fmt.Fprintf(os.Stderr, "  Scanning %s...\n", absPath)
 
-	s := scanner.NewScanner(scanner.Options{
-		GitleaksConfigPath: scanGitleaksCfg,
-	})
-
-	ctx := context.Background()
-	var findings []scanner.Finding
-
-	if scanHistory {
-		findings, err = s.ScanGitHistory(ctx, path)
-	} else {
-		findings, err = s.ScanDir(ctx, path)
-	}
+	res, err := scanTarget(newScanScanner(scanGitleaksCfg), scanHistory, path)
 	if err != nil {
 		return fmt.Errorf("failed to scan %s: %w", path, err)
 	}
 
-	for i := range findings {
-		findings[i].Repo = absPath
+	for i := range res.Findings {
+		res.Findings[i].Repo = absPath
+	}
+	for i := range res.Ignored {
+		res.Ignored[i].Repo = absPath
 	}
 
-	return outputFindings(findings)
+	return outputFindings(*res)
 }
 
 // runScanWithConfig 从当前目录的 .grepom.yml 加载配置并扫描仓库。
@@ -119,7 +159,8 @@ func runScanWithConfig(args []string) error {
 	if err != nil {
 		return err
 	}
-	_ = absPath
+
+	gitleaksCfg := resolveGitleaksConfig(scanGitleaksCfg, filepath.Dir(absPath))
 
 	// 解析 repo 列表
 	filter, err := buildRepoFilter(cfg, scanGroup, scanVGroup, scanResource, false)
@@ -142,16 +183,16 @@ func runScanWithConfig(args []string) error {
 	}
 
 	// 过滤已克隆的仓库，收集扫描目标
-	type scanTarget struct {
+	type scanTargetInfo struct {
 		name string
 		path string
 	}
-	var targets []scanTarget
+	var targets []scanTargetInfo
 	var notCloned []string
 	for _, r := range repos {
 		fullPath := repo.FullPath(cfg.Base, r)
 		if git.IsCloned(fullPath) {
-			targets = append(targets, scanTarget{name: r.Name, path: fullPath})
+			targets = append(targets, scanTargetInfo{name: r.Name, path: fullPath})
 		} else {
 			notCloned = append(notCloned, r.Name)
 		}
@@ -175,14 +216,12 @@ func runScanWithConfig(args []string) error {
 	printScanSummary(targetNames)
 
 	// 创建 scanner
-	s := scanner.NewScanner(scanner.Options{
-		GitleaksConfigPath: scanGitleaksCfg,
-	})
+	s := newScanScanner(gitleaksCfg)
 
 	// 并行扫描
 	var (
 		mu        sync.Mutex
-		findings  []scanner.Finding
+		res       scanner.Result
 		completed int
 		total     = len(targets)
 	)
@@ -190,18 +229,10 @@ func runScanWithConfig(args []string) error {
 	var wg sync.WaitGroup
 	for _, t := range targets {
 		wg.Add(1)
-		go func(t scanTarget) {
+		go func(t scanTargetInfo) {
 			defer wg.Done()
 
-			ctx := context.Background()
-			var result []scanner.Finding
-			var err error
-
-			if scanHistory {
-				result, err = s.ScanGitHistory(ctx, t.path)
-			} else {
-				result, err = s.ScanDir(ctx, t.path)
-			}
+			result, err := scanTarget(s, scanHistory, t.path)
 
 			mu.Lock()
 			completed++
@@ -210,40 +241,42 @@ func runScanWithConfig(args []string) error {
 				fmt.Fprintf(os.Stderr, "  error: %s: %v\n", t.name, err)
 			} else {
 				// 设置 repo 名称
-				for i := range result {
-					result[i].Repo = t.name
+				for i := range result.Findings {
+					result.Findings[i].Repo = t.name
 				}
-				findings = append(findings, result...)
+				for i := range result.Ignored {
+					result.Ignored[i].Repo = t.name
+				}
+				res.Findings = append(res.Findings, result.Findings...)
+				res.Ignored = append(res.Ignored, result.Ignored...)
 			}
 			mu.Unlock()
 		}(t)
 	}
 	wg.Wait()
 
-	return outputFindings(findings)
+	return outputFindings(res)
 }
 
 // runScanCurrentDir 在无配置文件时扫描当前工作目录。
 func runScanCurrentDir() error {
 	fmt.Fprintln(os.Stderr, "  Scanning current directory (no config file found)...")
 
-	s := scanner.NewScanner(scanner.Options{
-		GitleaksConfigPath: scanGitleaksCfg,
-	})
-
-	ctx := context.Background()
-	findings, err := s.ScanDir(ctx, ".")
+	res, err := scanTarget(newScanScanner(scanGitleaksCfg), scanHistory, ".")
 	if err != nil {
 		return fmt.Errorf("failed to scan current directory: %w", err)
 	}
 
 	// 设置 repo 名称为当前目录
 	dir, _ := os.Getwd()
-	for i := range findings {
-		findings[i].Repo = dir
+	for i := range res.Findings {
+		res.Findings[i].Repo = dir
+	}
+	for i := range res.Ignored {
+		res.Ignored[i].Repo = dir
 	}
 
-	return outputFindings(findings)
+	return outputFindings(*res)
 }
 
 // printScanSummary 在 stderr 打印扫描目标摘要。
@@ -260,7 +293,7 @@ func printScanSummary(names []string) {
 }
 
 // outputFindings 根据格式标志将扫描结果输出到指定目标。
-func outputFindings(findings []scanner.Finding) error {
+func outputFindings(res scanner.Result) error {
 	var w io.Writer = os.Stdout
 	if scanOutput != "" {
 		f, err := os.Create(scanOutput)
@@ -273,16 +306,27 @@ func outputFindings(findings []scanner.Finding) error {
 
 	switch scanFormat {
 	case "json":
-		return outputJSON(w, findings)
+		return outputJSON(w, res)
 	default:
-		return outputTable(w, findings)
+		return outputTable(w, res)
 	}
 }
 
-func outputTable(w io.Writer, findings []scanner.Finding) error {
+// outputTable 以表格输出报告项与自动忽略项。
+func outputTable(w io.Writer, res scanner.Result) error {
+	outputReported(w, res.Findings)
+	outputIgnored(w, res.Ignored, scanShowIgnored)
+	if len(res.Ignored) > 0 && !scanShowIgnored {
+		fmt.Fprintln(w, "  Use --show-ignored to list them, or --strict to disable the filter.")
+	}
+	return nil
+}
+
+// outputReported 按仓库分组输出需要报告的发现项及汇总统计。
+func outputReported(w io.Writer, findings []scanner.Finding) {
 	if len(findings) == 0 {
 		fmt.Fprintln(w, "No secrets found.")
-		return nil
+		return
 	}
 
 	// 按 repo 分组
@@ -330,12 +374,84 @@ func outputTable(w io.Writer, findings []scanner.Finding) error {
 	if len(parts) > 0 {
 		fmt.Fprintf(w, "  %s\n", joinWithComma(parts))
 	}
-
-	return nil
 }
 
-func outputJSON(w io.Writer, findings []scanner.Finding) error {
-	data, err := scanner.FindingsToJSON(findings)
+// outputIgnored 输出被自动过滤的明显假值：始终打印计数与原因分布，list 为 true 时逐条列出。
+func outputIgnored(w io.Writer, ignored []scanner.Ignored, list bool) {
+	if len(ignored) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "Ignored %d obviously-fake value(s): %s.\n", len(ignored), summarizeIgnoreReasons(ignored))
+	if !list {
+		return
+	}
+
+	grouped := make(map[string][]scanner.Ignored)
+	repoSet := make(map[string]bool)
+	for _, f := range ignored {
+		grouped[f.Repo] = append(grouped[f.Repo], f)
+		repoSet[f.Repo] = true
+	}
+	repoNames := make([]string, 0, len(repoSet))
+	for name := range repoSet {
+		repoNames = append(repoNames, name)
+	}
+	sort.Strings(repoNames)
+
+	fmt.Fprintln(w, "\nIgnored (obviously-fake values):")
+	for _, repoName := range repoNames {
+		fmt.Fprintf(w, "\n%s\n", repoName)
+		for _, f := range grouped[repoName] {
+			truncatedFile := scanner.TruncatePath(f.File, 40)
+			masked := scanner.MaskSecret(f.Secret)
+			fmt.Fprintf(w, "  [ignored: %-16s] %-40s  line %-4d  %-20s  %s\n",
+				f.Reason, truncatedFile, f.Line, f.RuleID, masked)
+		}
+	}
+}
+
+// summarizeIgnoreReasons 按出现次数降序汇总忽略原因。
+func summarizeIgnoreReasons(ignored []scanner.Ignored) string {
+	counts := make(map[scanner.IgnoreReason]int)
+	for _, f := range ignored {
+		counts[f.Reason]++
+	}
+	reasons := make([]scanner.IgnoreReason, 0, len(counts))
+	for r := range counts {
+		reasons = append(reasons, r)
+	}
+	sort.Slice(reasons, func(i, j int) bool {
+		if counts[reasons[i]] != counts[reasons[j]] {
+			return counts[reasons[i]] > counts[reasons[j]]
+		}
+		return reasons[i] < reasons[j]
+	})
+	parts := make([]string, len(reasons))
+	for i, r := range reasons {
+		parts[i] = fmt.Sprintf("%d %s", counts[r], r)
+	}
+	return joinWithComma(parts)
+}
+
+func outputJSON(w io.Writer, res scanner.Result) error {
+	if !scanShowIgnored || len(res.Ignored) == 0 {
+		data, err := scanner.FindingsToJSON(res.Findings)
+		if err != nil {
+			return fmt.Errorf("JSON serialization failed: %w", err)
+		}
+		fmt.Fprintln(w, string(data))
+		return nil
+	}
+
+	// --show-ignored：忽略项一并输出，并带 ignored_reason 字段
+	out := make([]any, 0, len(res.Findings)+len(res.Ignored))
+	for _, f := range res.Findings {
+		out = append(out, f)
+	}
+	for _, f := range res.Ignored {
+		out = append(out, f)
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return fmt.Errorf("JSON serialization failed: %w", err)
 	}

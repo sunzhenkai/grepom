@@ -13,6 +13,7 @@ import (
 var (
 	pushForce       bool
 	pushGitleaksCfg string
+	pushStrict      bool
 )
 
 var pushCmd = &cobra.Command{
@@ -21,19 +22,23 @@ var pushCmd = &cobra.Command{
 	Long: `Automatically scan the current directory for sensitive information before executing git push.
 
 If secrets are found, push is rejected by default. Use -f/--force to force push (with warning).
+Obviously-fake values (placeholders such as sk-YOUR_TOKEN, dictionary or sequential test keys) are ignored and
+reported as a count; use --strict to treat every finding as a reason to reject the push.
 
 This command does not depend on grepom config files and can be used in any git repository.
 Use -- to pass remaining arguments through to git push.`,
 	Example: `  grepom push                        # Scan and push (if no secrets found)
   grepom push -f                     # Force push even if secrets found (prints warning)
   grepom push -- origin main         # Pass arguments through to git push
-  grepom push --gitleaks-config ./rules.toml  # Use custom scan rules`,
+  grepom push --gitleaks-config ./rules.toml  # Use custom scan rules
+  grepom push --strict               # Reject on any finding, including obviously-fake values`,
 	RunE: runPush,
 }
 
 func init() {
 	pushCmd.Flags().BoolVarP(&pushForce, "force", "f", false, "force push even when secrets are found (still prints warning)")
 	pushCmd.Flags().StringVar(&pushGitleaksCfg, "gitleaks-config", "", "path to custom gitleaks.toml config file")
+	pushCmd.Flags().BoolVar(&pushStrict, "strict", false, "reject on any finding, including obviously-fake values")
 	rootCmd.AddCommand(pushCmd)
 }
 
@@ -49,13 +54,18 @@ func runPush(cmd *cobra.Command, args []string) error {
 	// 创建 scanner 并扫描当前目录
 	s := scanner.NewScanner(scanner.Options{
 		GitleaksConfigPath: pushGitleaksCfg,
+		Strict:             pushStrict,
 	})
 
 	ctx := context.Background()
-	findings, err := s.ScanDir(ctx, ".")
+	res, err := s.ScanDirResult(ctx, ".")
 	if err != nil {
 		return fmt.Errorf("scan failed: %w", err)
 	}
+
+	findings := res.Findings
+	// 输出自动忽略的明显假值计数，保持过滤过程可见
+	outputIgnored(os.Stderr, res.Ignored, false)
 
 	// 有发现项时处理
 	if len(findings) > 0 {
@@ -66,9 +76,7 @@ func runPush(cmd *cobra.Command, args []string) error {
 		}
 
 		// 输出扫描结果
-		if err := outputTable(os.Stderr, findings); err != nil {
-			return err
-		}
+		outputReported(os.Stderr, findings)
 
 		if pushForce {
 			fmt.Fprintln(os.Stderr, "\n⚠ Secrets detected but push forced")

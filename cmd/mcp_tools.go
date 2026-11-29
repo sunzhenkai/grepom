@@ -365,7 +365,7 @@ func handleGrepomScan(_ context.Context, _ *mcp.CallToolRequest, in grepomScanIn
 	}
 
 	s := scanner.NewScanner(scanner.Options{})
-	findings, err := s.ScanDir(context.Background(), fullPath)
+	res, err := s.ScanDirResult(context.Background(), fullPath)
 	if err != nil {
 		return mcpErrResult(fmt.Errorf("scan failed for %q: %w", in.Repo, err))
 	}
@@ -375,14 +375,16 @@ func handleGrepomScan(_ context.Context, _ *mcp.CallToolRequest, in grepomScanIn
 		Line   int    `json:"line"`
 		RuleID string `json:"rule_id"`
 	}
-	out := make([]finding, 0, len(findings))
-	for _, f := range findings {
+	out := make([]finding, 0, len(res.Findings))
+	for _, f := range res.Findings {
 		out = append(out, finding{File: f.File, Line: f.Line, RuleID: f.RuleID})
 	}
 	return mcpTextResult(map[string]any{
 		"repo":     r.Name,
 		"findings": out,
 		"count":    len(out),
+		// obviously-fake values (placeholders, test keys) are filtered out; report how many
+		"ignored": len(res.Ignored),
 	})
 }
 
