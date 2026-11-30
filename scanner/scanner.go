@@ -80,15 +80,23 @@ func (s *Scanner) loadConfig() (config.Config, error) {
 	}
 	cfg := defaultDet.Config
 
-	// 内置放行层(只含 allowlists,不含规则,Translate 不会推进 extendDepth)
+	// 内置放行层只取 allowlists 部分。文件里的 [extend] useDefault 是给独立
+	// gitleaks 直接使用该文件时准备的；此处必须清空 Extend，否则 Translate 会
+	// 推进 gitleaks 的包级 extendDepth，同进程后续带 extend 的自定义配置会
+	// 静默丢默认规则（默认规则已由上方 NewDetectorDefaultConfig 提供）。
 	v := viper.New()
 	v.SetConfigType("toml")
 	if err := v.ReadConfig(bytes.NewReader(defaultConfigData)); err != nil {
 		return config.Config{}, fmt.Errorf("failed to parse embedded gitleaks config: %w", err)
 	}
-	extra, err := parseViperConfig(v)
+	var vc config.ViperConfig
+	if err := v.Unmarshal(&vc); err != nil {
+		return config.Config{}, fmt.Errorf("failed to parse gitleaks config: %w", err)
+	}
+	vc.Extend = config.Extend{}
+	extra, err := vc.Translate()
 	if err != nil {
-		return config.Config{}, err
+		return config.Config{}, fmt.Errorf("failed to translate gitleaks config: %w", err)
 	}
 	cfg.Allowlists = append(cfg.Allowlists, extra.Allowlists...)
 	return cfg, nil

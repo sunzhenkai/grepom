@@ -1,7 +1,8 @@
 # grepom 内置 gitleaks 误报放行层 —— 叠加在官方默认规则之上
 # 本文件只定义放行(allowlists),不含规则;默认规则集由 loadConfig 经
-# detect.NewDetectorDefaultConfig 提供(不走 [extend]:gitleaks 的 extendDepth
-# 是包级只增变量,同进程多次 Translate 会静默丢规则)。
+# detect.NewDetectorDefaultConfig 提供。文件内 [extend] 仅供独立 gitleaks
+# 直接使用;loadConfig 读取时会清空 Extend,避免推进 gitleaks 的包级
+# extendDepth(只增不重置,同进程多次 Translate 会静默丢规则)。
 #
 # 维护约定(忽略力度,从严到宽,改前先读):
 #   1) 模式级放行仅限"语义上不可能是秘密":公钥/完整性指纹/自明占位符/代码惯用法;
