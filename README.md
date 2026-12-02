@@ -243,6 +243,7 @@ grepom push                         # 扫描后推送（无敏感信息时）
 grepom push -f                      # 发现敏感信息仍强制推送
 grepom push --strict                # 明显假值也拦截
 grepom push -- origin main          # 透传参数给 git push
+grepom push --gitleaks-config rules.toml  # 使用自定义规则（默认与 scan 一致：自动加载 .grepom.yml 同目录的 gitleaks.toml）
 
 # MR/PR 创建（支持 GitLab / GitHub / Codeup；Codeup 需在 resource 中配置 organization_id）
 grepom mr                           # 自动检测并创建 MR/PR（已有则返回地址）
