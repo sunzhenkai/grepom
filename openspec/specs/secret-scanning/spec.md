@@ -122,7 +122,7 @@
 
 ### Requirement: 支持自定义 gitleaks 配置
 
-系统 SHALL 支持 `--gitleaks-config` 标志，允许用户指定自定义的 gitleaks.toml 配置文件路径。在配置模式下未指定该标志时，系统 SHALL 自动加载 `.grepom.yml` 所在目录下的 `gitleaks.toml`（不存在时依次尝试 `.gitleaks.toml`），并在 stderr 提示所使用的配置路径；系统 SHALL NOT 加载被扫描仓库内部的配置文件。未找到任何自定义配置时，系统 SHALL 使用 gitleaks 默认规则集。
+系统 SHALL 支持 `--gitleaks-config` 标志，允许用户指定自定义的 gitleaks.toml 配置文件路径。在配置模式下未指定该标志时，系统 SHALL 自动加载 `.grepom.yml` 所在目录下的 `gitleaks.toml`（不存在时依次尝试 `.gitleaks.toml`），并在 stderr 提示所使用的配置路径；系统 SHALL NOT 加载被扫描仓库内部的配置文件。未找到任何自定义配置时，系统 SHALL 使用 gitleaks 默认规则集。自定义配置中的 `[extend]` SHALL 由系统自行展开并与自定义配置合并，合并语义与 gitleaks 一致（`disabledRules`、新增规则、同 ID 规则按字段覆盖、放行追加），且结果 SHALL NOT 随同一进程内加载配置的次数或并发度变化。
 
 #### Scenario: 使用自定义配置
 - **WHEN** 用户执行 `grepom scan --gitleaks-config ./my-rules.toml`
@@ -135,6 +135,26 @@
 #### Scenario: 工作区配置叠加默认规则
 - **WHEN** 工作区 `gitleaks.toml` 声明 `[extend] useDefault = true` 并定义 allowlist
 - **THEN** 默认规则仍然生效，自定义 allowlist 追加生效
+
+#### Scenario: 带 [extend] 的工作区配置在一次扫描多个仓时保持生效
+- **WHEN** 工作区 `gitleaks.toml` 声明 `[extend] useDefault = true`，用户执行一次 `grepom scan` 扫描 3 个及以上的仓
+- **THEN** 每个仓都按「默认规则 + 自定义配置」扫描，检出结果与逐仓执行 `grepom scan <repo>` 一致，`--history` 同样
+
+#### Scenario: 不含 [extend] 的自定义配置只用自身规则
+- **WHEN** 自定义配置未声明 `[extend]`
+- **THEN** 系统只用该配置自身的规则扫描，不合并默认规则
+
+#### Scenario: targetRules 放行指向默认规则
+- **WHEN** 自定义配置声明 `[extend] useDefault = true`，且某个 `[[allowlists]]` 的 `targetRules` 指向默认规则
+- **THEN** 该放行挂到对应的规则上并在扫描中生效
+
+#### Scenario: [extend] path 递归展开
+- **WHEN** 自定义配置声明 `[extend] path` 指向另一个 gitleaks 配置文件
+- **THEN** 系统加载该文件并递归展开其自身的 `[extend]`（相对路径以声明它的配置文件所在目录为基准），再按 gitleaks 的 extend 语义与自定义配置合并
+
+#### Scenario: [extend] 无法展开时报错
+- **WHEN** 自定义配置只声明 `[extend] url`、同时声明 `path` 与 `useDefault`、`path` 指向不存在的文件、或 `path` 形成循环引用
+- **THEN** 系统报错退出，不输出扫描结果
 
 #### Scenario: 不加载被扫描仓库内部的配置
 - **WHEN** 被扫描仓库根目录存在 `gitleaks.toml`，而配置目录没有

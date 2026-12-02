@@ -79,6 +79,8 @@ grepom push -- origin main          # Pass remaining args through to git push
 
 When a `.grepom.yml` is found (via `-c` or in a parent directory), `push` loads a `gitleaks.toml` placed next to it for reviewed, value-exact exemptions, same as `scan` in config mode; `--gitleaks-config` overrides it. If `grepom push --help` does not mention this automatic loading, the installed grepom predates it and needs `--gitleaks-config` passed explicitly. Never add an entry for a value that might be a live credential.
 
+That `gitleaks.toml` is a full gitleaks config: keep `[extend] useDefault = true` so the default rules stay in effect. grepom merges `[extend]` itself with gitleaks' semantics, so one `scan` across many repos finds the same things as per-repo scans. If `grepom scan --help` does not mention `[extend]`, the installed grepom predates this and a config-mode scan across several repos can silently run without rules: scan per repo (`grepom scan <repo>`) instead. A file without `[extend]` replaces the default rules; one that only holds allowlists then scans with no rules at all. A relative `extend.path` resolves against the config file's directory, and `extend.url` is rejected.
+
 ### Create MR/PR and watch CI/CD
 
 ```bash
