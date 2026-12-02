@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/wii/grepom/config"
 	gitpkg "github.com/wii/grepom/git"
 	"github.com/wii/grepom/scanner"
 )
@@ -26,7 +27,10 @@ If secrets are found, push is rejected by default. Use -f/--force to force push 
 Obviously-fake values (placeholders such as sk-YOUR_TOKEN, dictionary or sequential test keys) are ignored and
 reported as a count; use --strict to treat every finding as a reason to reject the push.
 
-This command does not depend on grepom config files and can be used in any git repository.
+This command works in any git repository and does not require a grepom config file.
+Like scan, it loads a gitleaks.toml (or .gitleaks.toml) placed next to the .grepom.yml found via -c or in
+a parent directory, unless --gitleaks-config is given. A gitleaks.toml inside the pushed repository alone
+is never loaded.
 Use -- to pass remaining arguments through to git push.`,
 	Example: `  grepom push                        # Scan and push (if no secrets found)
   grepom push -f                     # Force push even if secrets found (prints warning)
@@ -38,7 +42,7 @@ Use -- to pass remaining arguments through to git push.`,
 
 func init() {
 	pushCmd.Flags().BoolVarP(&pushForce, "force", "f", false, "force push even when secrets are found (still prints warning)")
-	pushCmd.Flags().StringVar(&pushGitleaksCfg, "gitleaks-config", "", "path to custom gitleaks.toml config file")
+	pushCmd.Flags().StringVar(&pushGitleaksCfg, "gitleaks-config", "", "path to custom gitleaks.toml config file (default: gitleaks.toml next to .grepom.yml when found)")
 	pushCmd.Flags().BoolVar(&pushStrict, "strict", false, "reject on any finding, including obviously-fake values")
 	rootCmd.AddCommand(pushCmd)
 }
@@ -53,9 +57,15 @@ func runPush(cmd *cobra.Command, args []string) error {
 	// 收集透传给 git push 的参数（跳过 cobra 已解析的标志）
 	gitArgs := extractGitPushArgs(cmd, args)
 
+	// 解析扫描配置：显式 --gitleaks-config 优先，否则与 scan 对齐加载工作区 gitleaks.toml
+	gitleaksCfg, err := resolvePushGitleaksConfig(pushGitleaksCfg)
+	if err != nil {
+		return err
+	}
+
 	// 创建 scanner 并扫描仓库根目录
 	s := scanner.NewScanner(scanner.Options{
-		GitleaksConfigPath: pushGitleaksCfg,
+		GitleaksConfigPath: gitleaksCfg,
 		Strict:             pushStrict,
 	})
 
@@ -88,6 +98,29 @@ func runPush(cmd *cobra.Command, args []string) error {
 
 	// 执行 git push
 	return gitpkg.Push(repoRoot, gitArgs...)
+}
+
+// resolvePushGitleaksConfig 返回 push 使用的 gitleaks 配置路径，空串表示使用内置默认规则。
+// 显式 --gitleaks-config 优先；否则与 scan 对齐：定位 .grepom.yml（-c 指定或自当前目录
+// 向上查找），加载其所在目录的 gitleaks.toml。只借用 .grepom.yml 所在目录，不解析它，
+// 也不从被推送仓库内部单独加载配置；不在任何工作区时回退到内置默认规则。
+func resolvePushGitleaksConfig(explicit string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	cfgPath, err := config.FindConfig(configFile)
+	if err != nil {
+		if configFile != "" {
+			// 显式 -c 指向不存在的文件：与其他子命令一致直接报错，不静默回退
+			return "", err
+		}
+		return "", nil
+	}
+	absPath, err := filepath.Abs(cfgPath)
+	if err != nil {
+		return "", err
+	}
+	return resolveGitleaksConfig("", filepath.Dir(absPath)), nil
 }
 
 // resolvePushScanDir 返回从当前工作目录到 repoRoot 的相对路径（根目录时为 "."），

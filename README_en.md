@@ -245,6 +245,7 @@ grepom push                         # Scan and push (if no secrets found)
 grepom push -f                      # Force push even when secrets are found
 grepom push --strict                # Reject on any finding, including obviously-fake values
 grepom push -- origin main          # Pass arguments through to git push
+grepom push --gitleaks-config rules.toml  # Use custom rules (default: like scan, a gitleaks.toml next to .grepom.yml is loaded automatically)
 
 # MR/PR Creation (GitLab / GitHub / Codeup; Codeup requires organization_id in the resource)
 grepom mr                           # Auto-detect and create MR/PR (returns existing if already open)

@@ -77,6 +77,8 @@ grepom push -- origin main          # Pass remaining args through to git push
 
 `push` rejects the push when findings exist. `-f/--force` still pushes and only prints a warning, so use it only with explicit user authorization and a reviewed result. `scan --history` and `--output` can expose historical data; choose the narrowest scope needed.
 
+When a `.grepom.yml` is found (via `-c` or in a parent directory), `push` loads a `gitleaks.toml` placed next to it for reviewed, value-exact exemptions, same as `scan` in config mode; `--gitleaks-config` overrides it. If `grepom push --help` does not mention this automatic loading, the installed grepom predates it and needs `--gitleaks-config` passed explicitly. Never add an entry for a value that might be a live credential.
+
 ### Create MR/PR and watch CI/CD
 
 ```bash
