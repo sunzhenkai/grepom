@@ -236,7 +236,7 @@ grepom scan --vgroup work           # Scan only real groups in a virtual group
 grepom scan --history               # Scan workspace + git history
 grepom scan --format json           # Output in JSON format
 grepom scan --output results.txt    # Write results to file
-grepom scan --gitleaks-config rules.toml  # Use custom rules
+grepom scan --gitleaks-config rules.toml  # Use custom rules (default: a gitleaks.toml next to .grepom.yml is loaded automatically; [extend] useDefault keeps the default rules, merged by grepom)
 grepom scan --show-ignored          # List obviously-fake values (placeholders, test keys) auto-ignored, with reasons
 grepom scan --strict                # Disable the fake-value filter and report every finding
 

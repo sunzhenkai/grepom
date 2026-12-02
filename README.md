@@ -234,7 +234,7 @@ grepom scan --vgroup work           # 仅扫描虚拟分组包含的所有真实
 grepom scan --history               # 扫描工作区 + git 历史
 grepom scan --format json           # JSON 格式输出
 grepom scan --output results.txt    # 输出到文件
-grepom scan --gitleaks-config rules.toml  # 使用自定义规则
+grepom scan --gitleaks-config rules.toml  # 使用自定义规则（默认自动加载 .grepom.yml 同目录的 gitleaks.toml；[extend] useDefault 保留默认规则，由 grepom 合并）
 grepom scan --show-ignored          # 列出被自动排除的明显假值（占位符、测试 key）及原因
 grepom scan --strict                # 关闭假值过滤，报告全部发现
 

@@ -42,7 +42,8 @@ default and the summary reports how many were ignored. The decision is based on 
 vetoes it. Use --show-ignored to list every ignored finding with its reason, or --strict to disable the filter.
 
 When a .grepom.yml config is used, a gitleaks.toml placed next to it is loaded automatically unless --gitleaks-config
-is given. Config files inside the scanned repositories are never loaded.
+is given. Config files inside the scanned repositories are never loaded. [extend] in the loaded config is merged by
+grepom itself (same semantics as gitleaks), so it applies to every repo when several repos are scanned at once.
 
 Use -p/--path to scan an arbitrary directory without needing a config file.
 When no config file exists in the current directory, scans the current directory.`,
