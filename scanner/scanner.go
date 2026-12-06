@@ -357,10 +357,11 @@ func (s *Scanner) ScanDirResult(ctx context.Context, repoPath string) (*Result, 
 
 	sema := semgroup.NewGroup(ctx, 40)
 
-	files := &sources.Files{
-		Path:   repoPath,
-		Sema:   sema,
-		Config: &det.Config,
+	files := &repoFilesSource{
+		root:        repoPath,
+		cfg:         &det.Config,
+		sema:        sema,
+		maxFileSize: s.opts.MaxTargetMegaBytes * 1_000_000,
 	}
 
 	findings, err := det.DetectSource(ctx, files)

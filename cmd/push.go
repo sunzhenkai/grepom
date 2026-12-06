@@ -70,7 +70,7 @@ func runPush(cmd *cobra.Command, args []string) error {
 	})
 
 	ctx := context.Background()
-	res, err := s.ScanDirResult(ctx, resolvePushScanDir(repoRoot))
+	res, err := s.ScanDirResult(ctx, repoRoot)
 	if err != nil {
 		return fmt.Errorf("scan failed: %w", err)
 	}
@@ -121,26 +121,6 @@ func resolvePushGitleaksConfig(explicit string) (string, error) {
 		return "", err
 	}
 	return resolveGitleaksConfig("", filepath.Dir(absPath)), nil
-}
-
-// resolvePushScanDir 返回从当前工作目录到 repoRoot 的相对路径（根目录时为 "."），
-// 避免在 scanner 尚未归一化路径时传入绝对路径触发 .gitignore 名称误匹配。
-func resolvePushScanDir(repoRoot string) string {
-	wd, err := os.Getwd()
-	if err != nil {
-		return repoRoot
-	}
-	if realWD, err := filepath.EvalSymlinks(wd); err == nil {
-		wd = realWD
-	}
-	if realRoot, err := filepath.EvalSymlinks(repoRoot); err == nil {
-		repoRoot = realRoot
-	}
-	rel, err := filepath.Rel(wd, repoRoot)
-	if err != nil || rel == "" {
-		return repoRoot
-	}
-	return rel
 }
 
 // extractGitPushArgs 从命令参数中提取需要透传给 git push 的参数。
