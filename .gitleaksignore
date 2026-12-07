@@ -7,3 +7,26 @@
 93efdee57ed9e0f963786dc99dc5650c35f8e386:scanner/allowlist_test.go:generic-api-key:70
 93efdee57ed9e0f963786dc99dc5650c35f8e386:scanner/allowlist_test.go:generic-api-key:78
 93efdee57ed9e0f963786dc99dc5650c35f8e386:scanner/allowlist_test.go:generic-api-key:81
+# fake-value filter test & spec fixtures (master v0.1.14 + PR #4 head + files_source_test)
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:openspec/changes/archive/2026-11-29-scan-fake-value-filter/specs/secret-scanning/spec.md:aws-access-token:12
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:openspec/specs/secret-scanning/spec.md:aws-access-token:156
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:scanner/fake_test.go:aws-access-token:41
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:scanner/fake_test.go:aws-access-token:124
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:cmd/scan_test.go:generic-api-key:46
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:cmd/scan_test.go:generic-api-key:50
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:scanner/fake_test.go:generic-api-key:47
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:scanner/fake_test.go:generic-api-key:48
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:scanner/fake_test.go:generic-api-key:49
+1dd96d9d24d8f36a52da78f893d458fb0d51c3f4:scanner/fake_test.go:generic-api-key:52
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:openspec/changes/archive/2026-11-29-scan-fake-value-filter/specs/secret-scanning/spec.md:aws-access-token:12
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:openspec/specs/secret-scanning/spec.md:aws-access-token:156
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:scanner/fake_test.go:aws-access-token:41
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:scanner/fake_test.go:aws-access-token:124
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:cmd/scan_test.go:generic-api-key:46
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:cmd/scan_test.go:generic-api-key:50
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:scanner/fake_test.go:generic-api-key:47
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:scanner/fake_test.go:generic-api-key:48
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:scanner/fake_test.go:generic-api-key:49
+f94aacead217fa2a9e4d86bb8aed3c3f9a9fa582:scanner/fake_test.go:generic-api-key:52
+01b6ff453e0c5c16e5532abfc8198a7ed8358cb0:scanner/files_source_test.go:github-pat:69
+01b6ff453e0c5c16e5532abfc8198a7ed8358cb0:scanner/files_source_test.go:github-pat:204
