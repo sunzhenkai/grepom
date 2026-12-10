@@ -37,7 +37,9 @@ func (s *repoFilesSource) Fragments(ctx context.Context, yield sources.Fragments
 		return err
 	}
 
-	// 单文件目标（如 grepom scan -p /path/to/file.txt）：以文件名作为归一化路径。
+	// 单文件目标：以文件名作为归一化路径。
+	// 注意：只有库层调用方给 ScanDir / ScanDirResult 传入文件路径才会走到这里；
+	// CLI 的 grepom scan -p 只接受目录（见 cmd/scan.go 的 runScanPath）。
 	if !info.IsDir() {
 		if info.Size() == 0 {
 			return nil
