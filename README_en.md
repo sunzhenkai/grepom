@@ -254,6 +254,7 @@ grepom mr --title "Add dark mode"   # Custom title
 grepom mr --draft                   # Create as draft MR/PR
 grepom mr --web                     # Open browser to create
 grepom pr                           # Alias for 'mr'
+                                     # Without --title/--body the source branch tip commit is used (--from, default: current branch); the unpushed-commit check follows the same branch
 
 # CI/CD Pipelines (GitLab / GitHub; Codeup via Yunxiao Flow, requires organization_id)
 grepom watch                        # Auto-detect repo and watch latest pipeline
