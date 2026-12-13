@@ -38,9 +38,11 @@ Without arguments, the command auto-detects:
   - Current branch as source (--from)
   - Default branch as target (--to)
   - Provider type from the remote URL
-  - Title/body from the latest commit message
+  - Title/body from the tip commit message of the source branch
 
-If the branch has unpushed commits, you will be prompted to push first.`,
+If the branch has unpushed commits, you will be prompted to push first.
+The unpushed-commit check and the default title/body always follow the source branch,
+even when --from names a branch other than the one checked out as HEAD.`,
 	Example: `  grepom mr                                    # Auto-detect and create MR/PR
   grepom mr --from feature-x --to main         # Specify branches
   grepom mr --title "Add dark mode"             # Custom title
@@ -53,8 +55,8 @@ If the branch has unpushed commits, you will be prompted to push first.`,
 func init() {
 	mrCmd.Flags().StringVar(&mrFrom, "from", "", "source branch (default: current branch)")
 	mrCmd.Flags().StringVar(&mrTo, "to", "", "target branch (default: repository default branch)")
-	mrCmd.Flags().StringVar(&mrTitle, "title", "", "MR/PR title (default: HEAD commit subject)")
-	mrCmd.Flags().StringVar(&mrBody, "body", "", "MR/PR description (default: HEAD commit body)")
+	mrCmd.Flags().StringVar(&mrTitle, "title", "", "MR/PR title (default: source branch tip commit subject)")
+	mrCmd.Flags().StringVar(&mrBody, "body", "", "MR/PR description (default: source branch tip commit body)")
 	mrCmd.Flags().StringVar(&mrBodyFile, "body-file", "", "read MR/PR description from file")
 	mrCmd.Flags().BoolVar(&mrDraft, "draft", false, "create as draft MR/PR")
 	mrCmd.Flags().BoolVar(&mrWeb, "web", false, "open browser to create MR/PR")
@@ -73,8 +75,8 @@ func init() {
 	}
 	prCmd.Flags().StringVar(&mrFrom, "from", "", "source branch (default: current branch)")
 	prCmd.Flags().StringVar(&mrTo, "to", "", "target branch (default: repository default branch)")
-	prCmd.Flags().StringVar(&mrTitle, "title", "", "PR title (default: HEAD commit subject)")
-	prCmd.Flags().StringVar(&mrBody, "body", "", "PR description (default: HEAD commit body)")
+	prCmd.Flags().StringVar(&mrTitle, "title", "", "PR title (default: source branch tip commit subject)")
+	prCmd.Flags().StringVar(&mrBody, "body", "", "PR description (default: source branch tip commit body)")
 	prCmd.Flags().StringVar(&mrBodyFile, "body-file", "", "read PR description from file")
 	prCmd.Flags().BoolVar(&mrDraft, "draft", false, "create as draft PR")
 	prCmd.Flags().BoolVar(&mrWeb, "web", false, "open browser to create PR")
@@ -118,7 +120,14 @@ func runMR(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("source branch and target branch are the same (%q).\nUse --from to specify a different source branch.", fromBranch)
 	}
 
-	// Step 4: Detect provider from remote URL
+	// Step 4: Resolve the source branch tip. The default title/body and the unpushed
+	// check below follow the source branch, never the commit checked out as HEAD.
+	sourceTip, err := gitpkg.BranchTip(".", fromBranch)
+	if err != nil {
+		return fmt.Errorf("failed to resolve source branch: %w", err)
+	}
+
+	// Step 5: Detect provider from remote URL
 	remoteURL, err := gitpkg.GetRemoteURL(".", "origin")
 	if err != nil {
 		return fmt.Errorf("failed to get remote URL: %w", err)
@@ -129,30 +138,30 @@ func runMR(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Step 5: Extract repo path from remote URL
+	// Step 6: Extract repo path from remote URL
 	repoPath := repo.ExtractRemotePath(remoteURL)
 	if repoPath == "" {
 		return fmt.Errorf("cannot extract repository path from remote URL: %s", remoteURL)
 	}
 
-	// Step 6: Codeup 需要 organization_id 才能调用 API；--web 模式不强制
+	// Step 7: Codeup 需要 organization_id 才能调用 API；--web 模式不强制
 	if providerName == "codeup" && organizationID == "" && !mrWeb {
 		return fmt.Errorf("codeup: organization_id is required to create a Merge Request via API\nAdd organization_id to your codeup resource in .grepom.yml, or use --web to create in the browser")
 	}
 
-	// Step 7: Get MR/PR provider
+	// Step 8: Get MR/PR provider
 	mrProvider, err := mergerequest.Get(providerName)
 	if err != nil {
 		return err
 	}
 
-	// Step 8: Resolve title and body
-	title, body, err := resolveTitleAndBody()
+	// Step 9: Resolve title and body
+	title, body, err := resolveTitleAndBody(sourceTip)
 	if err != nil {
 		return err
 	}
 
-	// Step 9: Check for unpushed commits and prompt
+	// Step 10: Check for unpushed commits and prompt
 	if !mrWeb {
 		hasUnpushed, count, err := gitpkg.HasUnpushedCommits(".", fromBranch)
 		if err != nil {
@@ -188,7 +197,7 @@ func runMR(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Step 10: --web mode or API mode
+	// Step 11: --web mode or API mode
 	if mrWeb {
 		webURL := mrProvider.BuildWebURL(mergerequest.WebURLParams{
 			ServerURL:    serverURL,
@@ -202,7 +211,7 @@ func runMR(cmd *cobra.Command, args []string) error {
 		return openBrowser(webURL)
 	}
 
-	// Step 11: Create MR/PR via API
+	// Step 12: Create MR/PR via API
 	fmt.Printf("Creating %s: %s → %s...\n", mrLabel(providerName), fromBranch, toBranch)
 
 	mr, err := mrProvider.CreateMergeRequest(context.Background(), mergerequest.CreateMergeRequestParams{
@@ -220,7 +229,7 @@ func runMR(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to create %s: %w", mrLabel(providerName), err)
 	}
 
-	// Step 12: Output result
+	// Step 13: Output result
 	if mr.AlreadyExists {
 		fmt.Printf("\n  \u2139\uFE0F  %s #%d already exists: %s\n  %s\n\n",
 			strings.ToUpper(mrLabel(providerName)), mr.Number, mr.Title, mr.URL)
@@ -378,8 +387,9 @@ func extractHost(remoteURL string) string {
 	return remoteURL
 }
 
-// resolveTitleAndBody resolves the MR/PR title and body from flags or HEAD commit.
-func resolveTitleAndBody() (string, string, error) {
+// resolveTitleAndBody resolves the MR/PR title and body from flags or from the commit
+// message of sourceRef, the tip of the source branch.
+func resolveTitleAndBody(sourceRef string) (string, string, error) {
 	title := mrTitle
 	body := mrBody
 
@@ -394,7 +404,7 @@ func resolveTitleAndBody() (string, string, error) {
 
 	// Auto-detect from commit message if not specified
 	if title == "" && body == "" {
-		msg, err := gitpkg.GetHeadCommitMessage(".")
+		msg, err := gitpkg.GetCommitMessage(".", sourceRef)
 		if err != nil {
 			return "", "", fmt.Errorf("failed to get commit message: %w", err)
 		}
@@ -406,7 +416,7 @@ func resolveTitleAndBody() (string, string, error) {
 		}
 	} else if title == "" {
 		// Body specified but no title — get title from commit
-		msg, err := gitpkg.GetHeadCommitMessage(".")
+		msg, err := gitpkg.GetCommitMessage(".", sourceRef)
 		if err != nil {
 			return "", "", fmt.Errorf("failed to get commit message: %w", err)
 		}

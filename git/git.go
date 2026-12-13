@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -500,46 +501,73 @@ func GetRemoteURL(path string, remote string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// BranchTip resolves the commit that a branch name refers to for merge request purposes:
+// the local branch if it exists, otherwise its origin remote-tracking ref. Only branch
+// names are accepted, because a merge request source has to be a branch on origin.
+func BranchTip(path string, branch string) (string, error) {
+	for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch} {
+		if sha, err := revParse(path, ref); err == nil {
+			return sha, nil
+		}
+	}
+	return "", fmt.Errorf("branch %q not found locally or on origin", branch)
+}
+
 // HasUnpushedCommits checks whether the given branch has commits not yet pushed to origin.
+// The comparison uses the tip of branch itself, never the checked-out HEAD, so the answer
+// stays correct when branch is not the current branch.
 // Returns (true, N, nil) if there are N unpushed commits.
 // Returns (false, 0, nil) if everything is pushed.
 func HasUnpushedCommits(path string, branch string) (bool, int, error) {
-	// Try to count commits between origin/{branch} and HEAD
-	cmd := exec.Command("git", "-C", path, "log", "origin/"+branch+"..HEAD", "--oneline")
-	out, err := cmd.Output()
+	tip, err := BranchTip(path, branch)
 	if err != nil {
-		// origin/{branch} may not exist (new branch never pushed)
-		// Fall back: count all commits on this branch vs empty tree
-		cmd2 := exec.Command("git", "-C", path, "rev-list", "--count", "HEAD")
-		out2, err2 := cmd2.Output()
-		if err2 != nil {
-			return false, 0, fmt.Errorf("failed to check unpushed commits: %w", err)
-		}
-		count := strings.TrimSpace(string(out2))
-		n := 0
-		fmt.Sscanf(count, "%d", &n)
-		if n > 0 {
-			return true, n, nil
-		}
-		return false, 0, nil
+		return false, 0, err
+	}
+	// origin/{branch} may be missing when the branch was never pushed: then every
+	// commit reachable from the tip counts as unpushed.
+	remote, _ := revParse(path, "refs/remotes/origin/"+branch)
+	countArg := tip
+	if remote != "" {
+		countArg = remote + ".." + tip
 	}
 
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		return false, 0, nil
+	cmd := exec.Command("git", "-C", path, "rev-list", "--count", countArg)
+	out, err := cmd.Output()
+	if err != nil {
+		return false, 0, fmt.Errorf("failed to check unpushed commits: %w", err)
 	}
-	return true, len(lines), nil
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return false, 0, fmt.Errorf("failed to check unpushed commits: unexpected count %q", strings.TrimSpace(string(out)))
+	}
+	return n > 0, n, nil
+}
+
+// revParse returns the commit ID that ref resolves to, or an error when it does not exist.
+func revParse(path string, ref string) (string, error) {
+	cmd := exec.Command("git", "-C", path, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// GetCommitMessage returns the full commit message of the given commit or ref.
+// Uses `git log -1 --format=%B`.
+func GetCommitMessage(path string, ref string) (string, error) {
+	cmd := exec.Command("git", "-C", path, "log", "-1", "--format=%B", ref)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("failed to get commit message: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // GetHeadCommitMessage returns the full commit message of HEAD.
 // Uses `git log -1 --format=%B`.
 func GetHeadCommitMessage(path string) (string, error) {
-	cmd := exec.Command("git", "-C", path, "log", "-1", "--format=%B")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("failed to get HEAD commit message: %w", err)
-	}
-	return strings.TrimSpace(string(out)), nil
+	return GetCommitMessage(path, "HEAD")
 }
 
 // PushBranch pushes a specific branch to origin.

@@ -1107,7 +1107,8 @@ func TestHasUnpushedCommits_NoRemote(t *testing.T) {
 		cmd.Run()
 	}
 
-	run("init")
+	// The branch under test must exist: init's default branch name varies by config
+	run("init", "-b", "main")
 	run("config", "user.email", "test@test.com")
 	run("config", "user.name", "test")
 	run("commit", "--allow-empty", "-m", "init")
@@ -1136,7 +1137,8 @@ func TestHasUnpushedCommits_UpToDate(t *testing.T) {
 		cmd.Run()
 	}
 
-	run("init")
+	// The branch under test must exist: init's default branch name varies by config
+	run("init", "-b", "main")
 	run("config", "user.email", "test@test.com")
 	run("config", "user.name", "test")
 	run("commit", "--allow-empty", "-m", "init")
@@ -1165,7 +1167,8 @@ func TestHasUnpushedCommits_WithExtra(t *testing.T) {
 		cmd.Run()
 	}
 
-	run("init")
+	// The branch under test must exist: init's default branch name varies by config
+	run("init", "-b", "main")
 	run("config", "user.email", "test@test.com")
 	run("config", "user.name", "test")
 	run("commit", "--allow-empty", "-m", "init")
@@ -1183,6 +1186,110 @@ func TestHasUnpushedCommits_WithExtra(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("expected 1 unpushed commit, got %d", count)
+	}
+}
+
+// newDivergedRepo creates a repository whose checked-out branch main carries two
+// local commits, plus a side branch feature with one commit of its own on top of base.
+// The commit counts differ so a HEAD-based comparison cannot pass by coincidence.
+// Remote-tracking refs are left for the test to place.
+func newDivergedRepo(t *testing.T) (dir, base, featureTip string) {
+	t.Helper()
+	dir = t.TempDir()
+	commit := func(msg string) {
+		runGitForTest(t, dir, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", msg)
+	}
+
+	runGitForTest(t, dir, "init", "-b", "main")
+	runGitForTest(t, dir, "config", "user.email", "test@test.com")
+	runGitForTest(t, dir, "config", "user.name", "test")
+	commit("base")
+	base = runGitForTest(t, dir, "rev-parse", "HEAD")
+	runGitForTest(t, dir, "checkout", "-q", "-b", "feature")
+	commit("feature work")
+	featureTip = runGitForTest(t, dir, "rev-parse", "HEAD")
+	runGitForTest(t, dir, "checkout", "-q", "main")
+	commit("main local")
+	commit("main local 2")
+	return dir, base, featureTip
+}
+
+func TestHasUnpushedCommits_FollowsBranchNotHEAD(t *testing.T) {
+	dir, base, featureTip := newDivergedRepo(t)
+	mainTip := runGitForTest(t, dir, "rev-parse", "HEAD")
+
+	t.Run("HEAD has unpushed commit, branch fully pushed", func(t *testing.T) {
+		runGitForTest(t, dir, "update-ref", "refs/remotes/origin/feature", featureTip)
+		has, count, err := HasUnpushedCommits(dir, "feature")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if has || count != 0 {
+			t.Errorf("expected no unpushed commits for feature, got has=%v count=%d", has, count)
+		}
+	})
+
+	t.Run("HEAD up to date, branch ahead of origin", func(t *testing.T) {
+		runGitForTest(t, dir, "update-ref", "refs/remotes/origin/main", mainTip)
+		runGitForTest(t, dir, "update-ref", "refs/remotes/origin/feature", base)
+		has, count, err := HasUnpushedCommits(dir, "feature")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has || count != 1 {
+			t.Errorf("expected 1 unpushed commit for feature, got has=%v count=%d", has, count)
+		}
+	})
+}
+
+func TestHasUnpushedCommits_BranchNeverPushed(t *testing.T) {
+	dir, _, _ := newDivergedRepo(t)
+
+	// origin has neither branch: everything reachable from feature counts, and the
+	// unpushed commit on HEAD does not.
+	has, count, err := HasUnpushedCommits(dir, "feature")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !has || count != 2 {
+		t.Errorf("expected 2 unpushed commits for never-pushed feature, got has=%v count=%d", has, count)
+	}
+}
+
+func TestHasUnpushedCommits_OnlyOnOrigin(t *testing.T) {
+	dir, _, featureTip := newDivergedRepo(t)
+	runGitForTest(t, dir, "update-ref", "refs/remotes/origin/feature", featureTip)
+	runGitForTest(t, dir, "branch", "-D", "feature")
+
+	has, count, err := HasUnpushedCommits(dir, "feature")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if has || count != 0 {
+		t.Errorf("expected no unpushed commits for origin-only branch, got has=%v count=%d", has, count)
+	}
+}
+
+func TestHasUnpushedCommits_UnknownBranch(t *testing.T) {
+	dir, _, _ := newDivergedRepo(t)
+
+	if _, _, err := HasUnpushedCommits(dir, "no-such-branch"); err == nil {
+		t.Error("expected error for branch missing locally and on origin")
+	}
+}
+
+func TestHasUnpushedCommits_WorktreeBranch(t *testing.T) {
+	mainDir, wtDir := initRepoWithWorktree(t)
+	runGitForTest(t, wtDir, "update-ref", "refs/remotes/origin/wt-branch", "HEAD")
+	// The main checkout's HEAD carries an unpushed commit of its own
+	runGitForTest(t, mainDir, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "main local")
+
+	has, count, err := HasUnpushedCommits(mainDir, "wt-branch")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if has || count != 0 {
+		t.Errorf("expected no unpushed commits for worktree branch, got has=%v count=%d", has, count)
 	}
 }
 
@@ -1253,6 +1360,48 @@ func TestGetHeadCommitMessage_NotAGitDir(t *testing.T) {
 	_, err := GetHeadCommitMessage(t.TempDir())
 	if err == nil {
 		t.Error("expected error for non-git directory")
+	}
+}
+
+// --- GetCommitMessage / BranchTip tests ---
+
+func TestGetCommitMessage_Ref(t *testing.T) {
+	dir, base, featureTip := newDivergedRepo(t)
+
+	msg, err := GetCommitMessage(dir, featureTip)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if msg != "feature work" {
+		t.Errorf("expected 'feature work', got %q", msg)
+	}
+
+	msg, err = GetCommitMessage(dir, base)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if msg != "base" {
+		t.Errorf("expected 'base', got %q", msg)
+	}
+}
+
+func TestBranchTip(t *testing.T) {
+	dir, base, featureTip := newDivergedRepo(t)
+	runGitForTest(t, dir, "update-ref", "refs/remotes/origin/feature", base)
+
+	// The local branch wins over an older origin ref
+	if got, err := BranchTip(dir, "feature"); err != nil || got != featureTip {
+		t.Errorf("BranchTip(feature) = %q, %v; want local tip %s", got, err, featureTip)
+	}
+
+	// Local branch deleted: fall back to the origin ref
+	runGitForTest(t, dir, "branch", "-D", "feature")
+	if got, err := BranchTip(dir, "feature"); err != nil || got != base {
+		t.Errorf("BranchTip(feature) = %q, %v; want origin tip %s", got, err, base)
+	}
+
+	if _, err := BranchTip(dir, "no-such-branch"); err == nil {
+		t.Error("expected error for branch missing locally and on origin")
 	}
 }
 

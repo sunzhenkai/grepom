@@ -252,6 +252,7 @@ grepom mr --title "Add dark mode"   # 自定义标题
 grepom mr --draft                   # 创建草稿 MR/PR
 grepom mr --web                     # 在浏览器中打开创建页面
 grepom pr                           # 'mr' 的别名
+                                     # 未指定 --title/--body 时取源分支（--from，缺省为当前分支）最新提交的信息，未推送提交检测也以源分支为准
 
 # CI/CD 管道（支持 GitLab / GitHub；Codeup 经云效 Flow 查询，需配置 organization_id）
 grepom watch                        # 自动推断当前仓库，监控最新管道
