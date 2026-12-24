@@ -3,11 +3,13 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/wii/grepom/config"
 	"github.com/wii/grepom/scanner"
 )
 
@@ -172,5 +174,138 @@ func TestOutputJSONWithIgnored(t *testing.T) {
 	}
 	if got := all[1]["file"]; got != "docs/api.md" {
 		t.Errorf("忽略项应保留 file 字段，实际 %v", all[1])
+	}
+}
+
+func TestResolveScanGitleaksConfig(t *testing.T) {
+	oldCfg := configFile
+	t.Cleanup(func() { configFile = oldCfg })
+	configFile = ""
+
+	// 1. 不在任何工作区：返回空串
+	isolated := t.TempDir()
+	if got, err := resolveScanGitleaksConfig("", isolated); err != nil || got != "" {
+		t.Errorf("outside workspace: got %q, %v; want \"\", nil", got, err)
+	}
+
+	// 2. 被扫描目录自身放了 .grepom.yml + gitleaks.toml：绝不信任自身目录内的规则
+	if err := os.WriteFile(filepath.Join(isolated, ".grepom.yml"), []byte("# fake\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isolated, "gitleaks.toml"), []byte(pushTestRule), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveScanGitleaksConfig("", isolated); err != nil || got != "" {
+		t.Errorf("targetDir own config must not be loaded: got %q, %v; want \"\", nil", got, err)
+	}
+
+	// 3. 工作区子目录 / linked worktree：自动沿严格父目录找到工作区 .grepom.yml 同级配置
+	ws := t.TempDir()
+	wt := filepath.Join(ws, "worktrees", "task-1", "repo")
+	if err := os.MkdirAll(wt, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ".grepom.yml"), []byte("# ws\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	hidden := filepath.Join(ws, ".gitleaks.toml")
+	if err := os.WriteFile(hidden, []byte(pushTestRule), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveScanGitleaksConfig("", wt); err != nil || got != hidden {
+		t.Errorf("worktree should fall back to parent .gitleaks.toml: got %q, %v", got, err)
+	}
+
+	plain := filepath.Join(ws, "gitleaks.toml")
+	if err := os.WriteFile(plain, []byte(pushTestRule), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveScanGitleaksConfig("", wt); err != nil || got != plain {
+		t.Errorf("worktree should prefer parent gitleaks.toml: got %q, %v", got, err)
+	}
+
+	// 4. 显式 --gitleaks-config 优先
+	if got, err := resolveScanGitleaksConfig("/explicit/rules.toml", wt); err != nil || got != "/explicit/rules.toml" {
+		t.Errorf("explicit flag should win: got %q, %v", got, err)
+	}
+
+	// 5. -c 指定其他工作区时加载其同级配置，指向不存在文件时报错
+	other := t.TempDir()
+	otherCfg := writePushWorkspace(t, other)
+	configFile = filepath.Join(other, ".grepom.yml")
+	if got, err := resolveScanGitleaksConfig("", isolated); err != nil || got != otherCfg {
+		t.Errorf("-c should select its config dir: got %q, %v", got, err)
+	}
+	configFile = filepath.Join(other, "missing.yml")
+	if _, err := resolveScanGitleaksConfig("", isolated); !errors.Is(err, config.ErrConfigNotFound) {
+		t.Errorf("missing -c should return ErrConfigNotFound, got %v", err)
+	}
+}
+
+func TestRunScanSingleDirLoadsWorkspaceGitleaksConfig(t *testing.T) {
+	oldCfg, oldGitleaks, oldFormat, oldOutput, oldHistory, oldStrict, oldShowIgnored :=
+		configFile, scanGitleaksCfg, scanFormat, scanOutput, scanHistory, scanStrict, scanShowIgnored
+	t.Cleanup(func() {
+		configFile = oldCfg
+		scanGitleaksCfg = oldGitleaks
+		scanFormat = oldFormat
+		scanOutput = oldOutput
+		scanHistory = oldHistory
+		scanStrict = oldStrict
+		scanShowIgnored = oldShowIgnored
+	})
+	configFile = ""
+	scanGitleaksCfg = ""
+	scanFormat = "json"
+	scanHistory = false
+	scanStrict = false
+	scanShowIgnored = false
+
+	ws := t.TempDir()
+	writePushWorkspace(t, ws)
+	wt := filepath.Join(ws, "worktrees", "demo", "repo")
+	if err := os.MkdirAll(wt, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "cfg.txt"), []byte(pushTestExempt+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	readJSONFindings := func(fn func() error) []map[string]any {
+		t.Helper()
+		outFile := filepath.Join(t.TempDir(), "out.json")
+		scanOutput = outFile
+		if err := fn(); err != nil {
+			t.Fatalf("scan failed: %v", err)
+		}
+		raw, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("read output: %v", err)
+		}
+		var findings []map[string]any
+		if err := json.Unmarshal(raw, &findings); err != nil {
+			t.Fatalf("unmarshal json: %v\n%s", err, raw)
+		}
+		return findings
+	}
+
+	// 1. 仅含工作区放行值：runScanCurrentDir 与 runScanPath 均应自动加载父目录 gitleaks.toml 且 0 命中
+	chdirTemp(t, wt)
+	if got := readJSONFindings(runScanCurrentDir); len(got) != 0 {
+		t.Errorf("runScanCurrentDir should honor workspace gitleaks.toml, got %d findings: %v", len(got), got)
+	}
+	if got := readJSONFindings(func() error { return runScanPath(wt) }); len(got) != 0 {
+		t.Errorf("runScanPath should honor workspace gitleaks.toml, got %d findings: %v", len(got), got)
+	}
+
+	// 2. 写入未放行值：仍应正常拦截
+	if err := os.WriteFile(filepath.Join(wt, "cfg.txt"), []byte(pushTestExempt+"\n"+pushTestUnreviewed+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readJSONFindings(runScanCurrentDir); len(got) != 1 {
+		t.Errorf("runScanCurrentDir should still report unreviewed secret, got %d findings", len(got))
+	}
+	if got := readJSONFindings(func() error { return runScanPath(wt) }); len(got) != 1 {
+		t.Errorf("runScanPath should still report unreviewed secret, got %d findings", len(got))
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/spf13/cobra"
+	"github.com/wii/grepom/config"
 	"github.com/wii/grepom/git"
 	"github.com/wii/grepom/repo"
 	"github.com/wii/grepom/scanner"
@@ -41,8 +42,9 @@ Obviously-fake values (placeholders such as sk-YOUR_TOKEN, dictionary or sequent
 default and the summary reports how many were ignored. The decision is based on the value alone; file location only
 vetoes it. Use --show-ignored to list every ignored finding with its reason, or --strict to disable the filter.
 
-When a .grepom.yml config is used, a gitleaks.toml placed next to it is loaded automatically unless --gitleaks-config
-is given. Config files inside the scanned repositories are never loaded. [extend] in the loaded config is merged by
+When a .grepom.yml config is used — or found in a parent directory while scanning the current directory or -p/--path —
+a gitleaks.toml (or .gitleaks.toml) placed next to it is loaded automatically unless --gitleaks-config is given.
+Config files inside the scanned repositories are never loaded. [extend] in the loaded config is merged by
 grepom itself (same semantics as gitleaks), so it applies to every repo when several repos are scanned at once.
 
 Use -p/--path to scan an arbitrary directory without needing a config file.
@@ -77,17 +79,20 @@ func init() {
 }
 
 func runScan(cmd *cobra.Command, args []string) error {
-	// 分支 1: -p 指定了路径 → 直接扫描该路径，忽略配置文件
+	// 分支 1: -p 指定了路径 → 直接扫描该路径（仍自动沿父目录查找工作区 gitleaks.toml）
 	if scanPath != "" {
 		return runScanPath(scanPath)
 	}
 
-	// 分支 2: 当前目录有 .grepom.yml → 加载配置，扫描仓库
+	// 分支 2: 显式传了 -c 或当前目录有 .grepom.yml → 加载配置，扫描仓库
+	if configFile != "" {
+		return runScanWithConfig(args)
+	}
 	if _, err := os.Stat(".grepom.yml"); err == nil {
 		return runScanWithConfig(args)
 	}
 
-	// 分支 3: 无配置文件 → 扫描当前目录
+	// 分支 3: 无配置文件 → 扫描当前目录（仍自动沿父目录查找工作区 gitleaks.toml）
 	return runScanCurrentDir()
 }
 
@@ -125,7 +130,44 @@ func resolveGitleaksConfig(explicit, configDir string) string {
 	return ""
 }
 
-// runScanPath 扫描指定路径，完全忽略配置文件。
+// resolveScanGitleaksConfig 为单目录扫描（当前目录或 -p）解析 gitleaks 配置：
+// 1. 显式 --gitleaks-config 优先；
+// 2. 显式 -c 时加载该 .grepom.yml 同级 gitleaks.toml（文件不存在则报错，不静默回退）；
+// 3. 否则从 targetDir 的严格父目录向上查找 .grepom.yml，加载其同级 gitleaks.toml（其次 .gitleaks.toml）。
+// 永不从 targetDir 内部加载，避免被扫描仓库伪造规则绕过扫描。
+func resolveScanGitleaksConfig(explicit, targetDir string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	if configFile != "" {
+		if _, err := os.Stat(configFile); err != nil {
+			return "", fmt.Errorf("%w: %s", config.ErrConfigNotFound, configFile)
+		}
+		absCfg, err := filepath.Abs(configFile)
+		if err != nil {
+			return "", err
+		}
+		return resolveGitleaksConfig("", filepath.Dir(absCfg)), nil
+	}
+	absTarget, err := filepath.Abs(targetDir)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Dir(absTarget)
+	for dir != absTarget {
+		if _, err := os.Stat(filepath.Join(dir, ".grepom.yml")); err == nil {
+			return resolveGitleaksConfig("", dir), nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", nil
+}
+
+// runScanPath 扫描指定路径（未显式指定 --gitleaks-config 时沿父目录加载工作区 gitleaks.toml）。
 func runScanPath(path string) error {
 	// 验证路径存在
 	info, err := os.Stat(path)
@@ -137,9 +179,13 @@ func runScanPath(path string) error {
 	}
 
 	absPath, _ := filepath.Abs(path)
+	gitleaksCfg, err := resolveScanGitleaksConfig(scanGitleaksCfg, absPath)
+	if err != nil {
+		return err
+	}
 	fmt.Fprintf(os.Stderr, "  Scanning %s...\n", absPath)
 
-	res, err := scanTarget(newScanScanner(scanGitleaksCfg), scanHistory, path)
+	res, err := scanTarget(newScanScanner(gitleaksCfg), scanHistory, path)
 	if err != nil {
 		return fmt.Errorf("failed to scan %s: %w", path, err)
 	}
@@ -259,11 +305,15 @@ func runScanWithConfig(args []string) error {
 	return outputFindings(res)
 }
 
-// runScanCurrentDir 在无配置文件时扫描当前工作目录。
+// runScanCurrentDir 在当前目录无配置文件时扫描当前工作目录，并沿父目录自动加载工作区 gitleaks.toml。
 func runScanCurrentDir() error {
+	gitleaksCfg, err := resolveScanGitleaksConfig(scanGitleaksCfg, ".")
+	if err != nil {
+		return err
+	}
 	fmt.Fprintln(os.Stderr, "  Scanning current directory (no config file found)...")
 
-	res, err := scanTarget(newScanScanner(scanGitleaksCfg), scanHistory, ".")
+	res, err := scanTarget(newScanScanner(gitleaksCfg), scanHistory, ".")
 	if err != nil {
 		return fmt.Errorf("failed to scan current directory: %w", err)
 	}
