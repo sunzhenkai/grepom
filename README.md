@@ -14,7 +14,8 @@ Git 仓库编排器与管理器 — 通过单个 YAML 配置文件管理 GitLab 
 - **虚拟分组** — 将多个真实 group 组织为命名集合，通过 `--vgroup` 批量操作
 - **敏感信息扫描** — 内置 gitleaks 引擎，支持工作区和 git 历史扫描
 - **推送保护** — 推送前自动检测敏感信息，防止泄露
-- **交互式模式** — 菜单驱动的交互式操作界面
+- **统一 TUI 工作台** — 在终端直接运行 `grepom`（或 `grepom tui`）进入键盘驱动全屏工作台，整合仓库筛选/搜索/批量操作、密钥扫描、推送保护、MR/PR、CI 管道与本地服务管理，内置命令面板（`:`）和快捷键帮助（`?`）
+- **交互式模式** — 菜单驱动的交互式操作界面（`grepom interactive`）
 - **MR/PR 创建** — 在 CLI 中直接创建 GitHub Pull Request、GitLab Merge Request 或 Codeup 合并请求，已有 MR/PR 时自动返回地址
 - **服务进程管理** — 后台启动本地开发服务，查看状态、日志、停止进程，并提供 TUI 管理界面
 
@@ -166,10 +167,25 @@ services:                              # 可选：本地开发服务定义
 ### 命令
 
 ```bash
+# 统一 TUI 工作台（推荐）
+grepom                              # 在交互式终端（TTY）无参数启动全屏 TUI；非 TTY 管道/脚本下仍输出 help
+grepom tui                          # 显式打开 TUI 工作台
+grepom tui --tab services           # 直接打开 Services 视图（repos / groups / services / activity）
+eval "$(grepom tui --shell)"        # 启用 gtui 快捷函数：在 TUI 中按 G 选中仓库退出后自动 cd 跳转
+
+# TUI 常用快捷键
+# 1/2/3/4 或 Tab  切换 Repos / Groups / Services / Activity 视图
+# /               实时模糊搜索仓库        g / f       切换 Scope（组/虚拟分组/资源）与状态过滤
+# Space / a       多选 / 全选可见仓库     p / P       安全拉取 / 强制拉取（二次确认）
+# c / s           克隆 / 同步远程元数据   S / u       密钥扫描 / 安全推送（先扫后推）
+# m / w / t       创建 MR/PR / 查看监控 CI / 预览创建版本 Tag
+# : 或 Ctrl+P     打开命令面板（搜索全部操作及等效 CLI，含 prune / dedup / init / add）
+# ?               查看完整快捷键帮助      Ctrl+X / q  取消运行中任务 / 退出
+
 # 初始化与配置
 grepom init                         # 初始化配置文件
 grepom example                      # 导出完整示例配置
-grepom interactive                  # 进入交互式操作模式
+grepom interactive                  # 进入旧版菜单式交互模式（向后兼容）
 
 # 同步与发现
 grepom sync                         # 发现仓库并更新配置元数据

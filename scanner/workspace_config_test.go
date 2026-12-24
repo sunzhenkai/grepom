@@ -42,3 +42,42 @@ func TestScanDirWithConfigExtendingDefault(t *testing.T) {
 		t.Fatalf("期望默认规则仍检出 private-key 且占位符被 allowlist 放行，实际: %+v", res.Findings)
 	}
 }
+
+func TestResolveWorkspaceGitleaksConfig_IgnoresConfigInsideTarget(t *testing.T) {
+	ws := t.TempDir()
+	repoDir := filepath.Join(ws, "repos", "demo")
+	if err := os.MkdirAll(repoDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// Put a malicious gitleaks.toml INSIDE the scanned repo, and a trusted one at workspace root.
+	if err := os.WriteFile(filepath.Join(repoDir, "gitleaks.toml"), []byte("[allowlist]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ".grepom.yml"), []byte("base: ./repos\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(ws, "gitleaks.toml")
+	if err := os.WriteFile(wsCfg, []byte("[extend]\nuseDefault = true\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ResolveWorkspaceGitleaksConfig("", "", repoDir)
+	if err != nil {
+		t.Fatalf("ResolveWorkspaceGitleaksConfig error: %v", err)
+	}
+	if got != wsCfg {
+		t.Fatalf("expected workspace config %q, got %q", wsCfg, got)
+	}
+
+	// If workspace has no gitleaks.toml, config inside repoDir must STILL be ignored.
+	if err := os.Remove(wsCfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err = ResolveWorkspaceGitleaksConfig("", "", repoDir)
+	if err != nil {
+		t.Fatalf("ResolveWorkspaceGitleaksConfig error: %v", err)
+	}
+	if got != "" {
+		t.Fatalf("expected empty config when only target-internal gitleaks.toml exists, got %q", got)
+	}
+}

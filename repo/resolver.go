@@ -307,16 +307,16 @@ func (r *Resolver) Resolve() ([]provider.Repo, error) {
 	return enabled, nil
 }
 
-// ResolveAndFilter builds the repo list and applies the given filter.
-// When filter.IncludeDisabled is true, disabled/excluded repos are included in results.
-// Token placeholders are resolved only for the repos that survive filtering.
-func (r *Resolver) ResolveAndFilter(filter Filter) ([]provider.Repo, error) {
+// ResolveMetadata builds and filters the repo list without resolving ${ENV_VAR}
+// token placeholders. Callers such as the TUI can safely inspect repository metadata
+// even when unrelated resource token environment variables are unset, then call
+// ResolveRepoToken on demand for remote operations.
+func (r *Resolver) ResolveMetadata(filter Filter) ([]provider.Repo, error) {
 	allRepos, err := r.resolveInternal()
 	if err != nil {
 		return nil, err
 	}
 
-	// If IncludeDisabled is false, filter out disabled/excluded repos
 	if !filter.IncludeDisabled {
 		var enabled []provider.Repo
 		for _, repo := range allRepos {
@@ -327,11 +327,38 @@ func (r *Resolver) ResolveAndFilter(filter Filter) ([]provider.Repo, error) {
 		allRepos = enabled
 	}
 
-	filtered := ApplyFilter(allRepos, filter)
+	return ApplyFilter(allRepos, filter), nil
+}
+
+// ResolveAndFilter builds the repo list and applies the given filter.
+// When filter.IncludeDisabled is true, disabled/excluded repos are included in results.
+// Token placeholders are resolved only for the repos that survive filtering.
+func (r *Resolver) ResolveAndFilter(filter Filter) ([]provider.Repo, error) {
+	filtered, err := r.ResolveMetadata(filter)
+	if err != nil {
+		return nil, err
+	}
 	if err := resolveRepoTokens(filtered); err != nil {
 		return nil, err
 	}
 	return filtered, nil
+}
+
+// ResolveRepoToken resolves a single repo's ${ENV_VAR} token placeholder in place.
+// Disabled/excluded repos or repos with empty tokens are left untouched.
+func ResolveRepoToken(r *provider.Repo) error {
+	if r == nil || r.DisabledReason != "" || r.Token == "" {
+		return nil
+	}
+	resolved, err := config.ResolveToken(r.Token)
+	if err != nil {
+		if r.GroupName != "" {
+			return fmt.Errorf("group %q (resource %q): %w", r.GroupName, r.Resource, err)
+		}
+		return fmt.Errorf("repo %q (resource %q): %w", r.Name, r.Resource, err)
+	}
+	r.Token = resolved
+	return nil
 }
 
 // resolveRepoTokens resolves ${ENV_VAR} token placeholders in place for the
@@ -340,18 +367,9 @@ func (r *Resolver) ResolveAndFilter(filter Filter) ([]provider.Repo, error) {
 // variable.
 func resolveRepoTokens(repos []provider.Repo) error {
 	for i := range repos {
-		r := &repos[i]
-		if r.DisabledReason != "" || r.Token == "" {
-			continue
+		if err := ResolveRepoToken(&repos[i]); err != nil {
+			return err
 		}
-		resolved, err := config.ResolveToken(r.Token)
-		if err != nil {
-			if r.GroupName != "" {
-				return fmt.Errorf("group %q (resource %q): %w", r.GroupName, r.Resource, err)
-			}
-			return fmt.Errorf("repo %q (resource %q): %w", r.Name, r.Resource, err)
-		}
-		r.Token = resolved
 	}
 	return nil
 }

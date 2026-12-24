@@ -14,7 +14,8 @@ Git Repository Orchestrator & Manager — manage multiple git repositories acros
 - **Virtual groups** — organize multiple real groups into named sets for batch operations via `--vgroup`
 - **Secret scanning** — built-in gitleaks engine with workspace and git history scanning
 - **Push guard** — automatically detect secrets before pushing
-- **Interactive mode** — menu-driven interactive UI
+- **Unified TUI workbench** — run bare `grepom` (or `grepom tui`) in a TTY for a full-screen keyboard-driven workbench unifying repo browsing/filtering/search, bulk sync/clone/pull, secret scan, push guard, MR/PR, CI pipelines, and local services with a searchable Command Palette (`:`) and keybinding help (`?`)
+- **Interactive mode** — legacy menu-driven interactive UI (`grepom interactive`)
 - **MR/PR creation** — create GitHub Pull Requests, GitLab Merge Requests, or Codeup merge requests from the CLI; returns existing MR/PR address if one is already open
 - **Service process management** — start local dev services in the background, inspect status/logs, stop processes, and manage them via TUI
 
@@ -166,10 +167,25 @@ If `ssh_key` is unset, after default SSH fails grepom tries `~/.ssh/id_ed25519`,
 ### Commands
 
 ```bash
+# Unified TUI Workbench (recommended)
+grepom                              # Auto-launch full-screen TUI in a TTY; prints help in non-TTY pipes/scripts
+grepom tui                          # Explicitly launch the TUI workbench
+grepom tui --tab services           # Open directly on a tab (repos / groups / services / activity)
+eval "$(grepom tui --shell)"        # Enable gtui() helper: press G on a repo in TUI to exit & cd into it
+
+# TUI Keybindings
+# 1/2/3/4 or Tab  Switch Repos / Groups / Services / Activity views
+# /               Live fuzzy search       g / f       Cycle scope (vgroup/group/resource) & status filter
+# Space / a       Toggle / select all     p / P       Safe pull / Force pull (confirms first)
+# c / s           Clone / Sync metadata   S / u       Secret scan / Safe push (scan before push)
+# m / w / t       Create MR/PR / Watch CI / Preview & create version tag
+# : or Ctrl+P     Open Command Palette (search all actions with CLI hints, incl. prune/dedup/init/add)
+# ?               Show full keybindings   Ctrl+X / q  Cancel running task / Quit
+
 # Init & Config
 grepom init                         # Initialize config file
 grepom example                      # Export complete example config
-grepom interactive                  # Start interactive mode
+grepom interactive                  # Start legacy menu-driven interactive mode (backward compatible)
 
 # Sync & Discovery
 grepom sync                         # Discover repos and update config metadata

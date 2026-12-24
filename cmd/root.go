@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/wii/grepom/config"
+	"github.com/wii/grepom/tui"
 )
 
 var (
@@ -20,11 +21,25 @@ var rootCmd = &cobra.Command{
 	Long: `A CLI tool for managing multiple git repositories across GitLab groups and GitHub organizations.
 
 Use YAML configuration files to define resources (authentication), groups (remote paths),
-and standalone repos. Grepom discovers and manages repositories automatically.`,
-	Example: `  grepom -c work.yml list              # List repos from a specific config
+and standalone repos. Grepom discovers and manages repositories automatically.
+
+Running grepom with no arguments in an interactive terminal launches the TUI workbench.`,
+	Example: `  grepom                               # Launch interactive TUI (in a TTY)
+  grepom tui                           # Explicitly launch the TUI workbench
+  grepom -c work.yml list              # List repos from a specific config
   grepom clone --group frontend        # Clone all repos in a group
   grepom status                        # Check status of all cloned repos
   grepom pull web-app                  # Pull updates for a single repo`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		if !isInteractiveTTYFunc() {
+			return cmd.Help()
+		}
+		return launchTUI(cmd, tui.Options{
+			ConfigPath: configFile,
+			InitialTab: tui.TabRepos,
+		})
+	},
 }
 
 func Execute() {

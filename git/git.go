@@ -480,6 +480,22 @@ func Push(path string, args ...string) error {
 	return nil
 }
 
+// PushWithOutput runs git push without writing to os.Stdout/os.Stderr,
+// returning sanitized combined output. Suitable for TUI and programmatic callers.
+func PushWithOutput(path string, args ...string) (string, error) {
+	pushArgs := append([]string{"-C", path, "push"}, args...)
+	cmd := exec.Command("git", pushArgs...)
+	raw, err := cmd.CombinedOutput()
+	out := sanitizeError(strings.TrimSpace(string(raw)))
+	if err != nil {
+		if out != "" {
+			return out, fmt.Errorf("git push: %s", out)
+		}
+		return "", fmt.Errorf("git push: %w", err)
+	}
+	return out, nil
+}
+
 // GetCurrentBranch returns the name of the current branch (or detached HEAD commit).
 // Uses `git rev-parse --abbrev-ref HEAD`.
 func GetCurrentBranch(path string) (string, error) {
@@ -580,6 +596,21 @@ func PushBranch(path string, branch string) error {
 		return fmt.Errorf("git push origin %s: %w", branch, err)
 	}
 	return nil
+}
+
+// PushBranchWithOutput pushes a specific branch to origin without writing to
+// os.Stdout/os.Stderr, returning sanitized combined output.
+func PushBranchWithOutput(path string, branch string) (string, error) {
+	cmd := exec.Command("git", "-C", path, "push", "-u", "origin", branch)
+	raw, err := cmd.CombinedOutput()
+	out := sanitizeError(strings.TrimSpace(string(raw)))
+	if err != nil {
+		if out != "" {
+			return out, fmt.Errorf("git push origin %s: %s", branch, out)
+		}
+		return "", fmt.Errorf("git push origin %s: %w", branch, err)
+	}
+	return out, nil
 }
 
 // GetDefaultBranch returns the short name of origin's default branch.

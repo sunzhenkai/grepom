@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/spf13/cobra"
-	"github.com/wii/grepom/config"
 	"github.com/wii/grepom/git"
 	"github.com/wii/grepom/repo"
 	"github.com/wii/grepom/scanner"
@@ -120,12 +119,9 @@ func resolveGitleaksConfig(explicit, configDir string) string {
 	if explicit != "" {
 		return explicit
 	}
-	for _, name := range []string{"gitleaks.toml", ".gitleaks.toml"} {
-		p := filepath.Join(configDir, name)
-		if _, err := os.Stat(p); err == nil {
-			fmt.Fprintf(os.Stderr, "  Using gitleaks config: %s\n", p)
-			return p
-		}
+	if p := scanner.FindWorkspaceConfigInDir(configDir); p != "" {
+		fmt.Fprintf(os.Stderr, "  Using gitleaks config: %s\n", p)
+		return p
 	}
 	return ""
 }
@@ -139,32 +135,14 @@ func resolveScanGitleaksConfig(explicit, targetDir string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
 	}
-	if configFile != "" {
-		if _, err := os.Stat(configFile); err != nil {
-			return "", fmt.Errorf("%w: %s", config.ErrConfigNotFound, configFile)
-		}
-		absCfg, err := filepath.Abs(configFile)
-		if err != nil {
-			return "", err
-		}
-		return resolveGitleaksConfig("", filepath.Dir(absCfg)), nil
-	}
-	absTarget, err := filepath.Abs(targetDir)
+	p, err := scanner.ResolveWorkspaceGitleaksConfig("", configFile, targetDir)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Dir(absTarget)
-	for dir != absTarget {
-		if _, err := os.Stat(filepath.Join(dir, ".grepom.yml")); err == nil {
-			return resolveGitleaksConfig("", dir), nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
+	if p != "" {
+		fmt.Fprintf(os.Stderr, "  Using gitleaks config: %s\n", p)
 	}
-	return "", nil
+	return p, nil
 }
 
 // runScanPath 扫描指定路径（未显式指定 --gitleaks-config 时沿父目录加载工作区 gitleaks.toml）。
